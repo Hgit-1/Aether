@@ -67,6 +67,14 @@
         </activity>
 
         <activity
+            android:name=".ui.IsolatedProjectWebActivity"
+            android:process=":project_web"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Aether" />
+
+        <activity
             android:name=".HostedAppActivity"
             android:exported="true"
             android:documentLaunchMode="intoExisting"
@@ -123,6 +131,11 @@
             </intent-filter>
         </provider>
 
+
+        <service
+            android:name=".ui.ProjectWebSurfaceService"
+            android:process=":project_web"
+            android:exported="false" />
 
         <service
             android:name=".AetherForegroundService"

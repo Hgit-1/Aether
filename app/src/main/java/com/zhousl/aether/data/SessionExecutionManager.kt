@@ -19,6 +19,7 @@ import com.zhousl.aether.ui.AttachmentKind
 import com.zhousl.aether.ui.AssistantResponseBlock
 import com.zhousl.aether.ui.ChatAttachment
 import com.zhousl.aether.ui.ChatMessage
+import com.zhousl.aether.ui.InterruptedTurnMetadata
 import com.zhousl.aether.ui.ChatSession
 import com.zhousl.aether.ui.ChatToolInvocation
 import com.zhousl.aether.ui.ChatUsageStatistics
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancelAndJoin
 import org.json.JSONArray
 import org.json.JSONObject
@@ -190,6 +192,7 @@ class SessionExecutionManager(
     private val piCompletionClient: PiCompletionClient? = null,
     private val piKernelBridge: PiKernelBridge,
     private val piAgentRunner: PiAgentRunner,
+    private val onProviderTurnCompleted: (LlmProviderConfig) -> Unit = {},
 ) {
     private val skillRuntimeMirror = SkillRuntimeMirror(runtimeRouter)
     private val currentSettings = MutableStateFlow(AppSettings())
@@ -649,13 +652,50 @@ class SessionExecutionManager(
                 sessionId = handle.sessionId,
                 mode = request.settings.agentWorkspaceMode,
             )
-            val agentSessionMetadata = chatRepository.getAgentSessionMetadata(handle.sessionId)
+            val storedAgentSessionMetadata = chatRepository.getAgentSessionMetadata(handle.sessionId)
+            val (projectRoot, pinnedRuntime) = if (isAndroidProjectChat(handle.sessionId)) {
+                try {
+                    val root = withContext(Dispatchers.IO) {
+                        chatRepository.androidProjectChatBindings.workspaceFor(handle.sessionId)
+                            ?.let(runtimeRouter::requireAndroidProjectRoot)
+                    }
+                    root to projectTurnRuntime(root, storedAgentSessionMetadata?.runtime)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    diagnosticLogger.exception(
+                        category = "session",
+                        event = "project_workspace_unavailable",
+                        sessionId = handle.sessionId,
+                        turnId = turnId,
+                        throwable = error,
+                    )
+                    val failure = appendAgentMessage(
+                        sessionId = handle.sessionId,
+                        blocks = listOf(
+                            AssistantResponseBlock.Text(
+                                id = handle.nextPendingBlockId("agent-text"),
+                                text = application.getString(com.zhousl.aether.R.string.project_chat_workspace_unavailable),
+                            )
+                        ),
+                        thoughtDurationMillis = null,
+                        outcome = SessionTurnOutcome.Failure,
+                        handle = handle,
+                    )
+                    chatStateStore.flush()
+                    _turnEvents.tryEmit(failure.toTurnEvent(handle.sessionId))
+                    return failure
+                }
+            } else {
+                null to null
+            }
+            val agentSessionMetadata = storedAgentSessionMetadata
                 ?.takeIf { metadata -> validateAgentSessionFile(metadata.piSessionId, metadata.jsonlPath) }
-            val activeRuntimeId = LocalRuntimeId.fromStorage(agentSessionMetadata?.runtime)
+            val activeRuntimeId = pinnedRuntime
+                ?: LocalRuntimeId.fromStorage(agentSessionMetadata?.runtime)
                 ?: runtimeRouter.runtimeFor(request.settings, null)?.id
                 ?: request.settings.defaultRuntimeId
                 ?: LocalRuntimeId.Alpine
-            val alpineWorkspaceDirectory = runtimeRouter.alpineWorkspaceDirectory()
+            val alpineWorkspaceDirectory = projectRoot ?: runtimeRouter.alpineWorkspaceDirectory()
             val activeWorkspaceDirectory = if (activeRuntimeId == LocalRuntimeId.Termux) {
                 workspaceDirectory
             } else {
@@ -721,6 +761,7 @@ class SessionExecutionManager(
                 sessionId = handle.sessionId,
                 sessionFile = agentSessionMetadata?.jsonlPath.orEmpty(),
                 runtimeId = activeRuntimeId,
+                projectWorkspacePinned = projectRoot != null,
                 thinkingLevelMap = thinkingLevelMap,
                 isReasoningModel = isReasoningModel,
                 modelsDevThinkingLevels = modelsDevThinkingLevels,
@@ -862,11 +903,16 @@ class SessionExecutionManager(
             val estimatedTokenUsage = estimateRequestTokenUsage(request)
             val completion = result.fold(
                 onSuccess = { turnResult ->
-                    val estimatedOutputTokens = approximateReasoningTokenCount(turnResult.assistantText).toLong()
-                    val resolvedTokenUsage = turnResult.tokenUsage ?: estimatedTokenUsage.copy(
-                        outputTokens = estimatedOutputTokens,
-                        totalTokens = (estimatedTokenUsage.totalTokens ?: 0L) + estimatedOutputTokens,
-                    )
+                    // Recovery controls are handled locally by the Pi bridge before any model call.
+                    // Do not attribute the transcript or recovery notice to provider token usage.
+                    val isLocalRecovery = turnResult.isLocalRecovery
+                    val resolvedTokenUsage = if (isLocalRecovery) null else turnResult.tokenUsage ?: run {
+                        val estimatedOutputTokens = approximateReasoningTokenCount(turnResult.assistantText).toLong()
+                        estimatedTokenUsage.copy(
+                            outputTokens = estimatedOutputTokens,
+                            totalTokens = (estimatedTokenUsage.totalTokens ?: 0L) + estimatedOutputTokens,
+                        )
+                    }
                     val responseBlocks = currentAssistantResponseBlocks(handle.sessionId).let { blocks ->
                         // "off" controls the provider request, not retention of emitted reasoning.
                         if (request.settings.reasoningEffort == "off" && blocks.none {
@@ -875,11 +921,11 @@ class SessionExecutionManager(
                             }) blocks.sanitizedForReasoningOff() else blocks
                     }
                     val visibleThoughtDurationMillis = thoughtDurationMillis.takeIf {
-                        request.settings.reasoningEffort != "off"
+                        !isLocalRecovery && request.settings.reasoningEffort != "off"
                     }
                     diagnosticLogger.event(
                         category = "session",
-                        event = "turn_model_success",
+                        event = if (isLocalRecovery) "turn_operation_recovery" else "turn_model_success",
                         sessionId = handle.sessionId,
                         turnId = turnId,
                         details = mapOf(
@@ -896,9 +942,13 @@ class SessionExecutionManager(
                         thoughtDurationMillis = visibleThoughtDurationMillis,
                         outcome = SessionTurnOutcome.Success,
                         tokenUsage = resolvedTokenUsage,
-                        tokenUsageSource = if (turnResult.tokenUsage != null) "api" else "estimated",
-                        turnStartedAtMillis = turnStartedAtMillis,
-                        firstTokenAtMillis = firstAssistantTokenAtMillis,
+                        tokenUsageSource = when {
+                            isLocalRecovery -> "unavailable"
+                            turnResult.tokenUsage != null -> "api"
+                            else -> "estimated"
+                        },
+                        turnStartedAtMillis = turnStartedAtMillis.takeUnless { isLocalRecovery },
+                        firstTokenAtMillis = firstAssistantTokenAtMillis.takeUnless { isLocalRecovery },
                         turnCompletedAtMillis = turnCompletedAtMillis,
                         inputMessageCount = request.requestMessages.size,
                         userMessageCount = request.requestMessages.count { it.author == MessageAuthor.User },
@@ -943,6 +993,7 @@ class SessionExecutionManager(
                         ) { handle.nextPendingBlockId("agent-text") },
                         thoughtDurationMillis = visibleThoughtDurationMillis,
                         outcome = SessionTurnOutcome.Failure,
+                        providerPayloadJson = InterruptedTurnMetadata,
                         tokenUsage = estimatedTokenUsage,
                         tokenUsageSource = "estimated",
                         turnStartedAtMillis = turnStartedAtMillis,
@@ -967,6 +1018,10 @@ class SessionExecutionManager(
                     aetherMessageIds = completion.appendedMessageIds,
                     piEntryIds = completion.piEntryIds,
                 )
+            }
+            if (completion.outcome == SessionTurnOutcome.Success && completion.tokenUsage != null) {
+                request.providerConfigs.firstOrNull { it.id == request.settings.providerConfigId }
+                    ?.let(onProviderTurnCompleted)
             }
             _turnEvents.tryEmit(completion.toTurnEvent(handle.sessionId))
             diagnosticLogger.event(
@@ -1417,6 +1472,7 @@ class SessionExecutionManager(
                             responseGroupId = responseGroupId,
                             assistantActionsHidden = assistantActionsHidden,
                             isIncomplete = isIncomplete,
+                            providerPayloadJson = providerPayloadJson,
                             statusText = statusText,
                             statusDetail = statusDetail,
                         )
@@ -1515,27 +1571,23 @@ class SessionExecutionManager(
                 }
             }
         }
-        return if (blocks.isEmpty() && snapshot.pendingStatusText.isBlank()) {
-            CompletionSummary(
-                sessionTitle = resolveSessionTitle(handle.sessionId),
-                summary = "",
-                outcome = SessionTurnOutcome.Neutral,
-                toolCallCount = 0,
-                distinctToolCount = 0,
-                toolNames = emptyList(),
-                durationMillis = thoughtDurationMillis,
-            )
-        } else {
-            appendAgentMessage(
-                sessionId = handle.sessionId,
-                blocks = blocks,
-                thoughtDurationMillis = thoughtDurationMillis,
-                outcome = SessionTurnOutcome.Neutral,
-                statusText = completedReconnectStatus(snapshot.pendingStatusText),
-                statusDetail = snapshot.pendingStatusDetail,
-                handle = handle,
-            )
-        }
+        return appendAgentMessage(
+            sessionId = handle.sessionId,
+            blocks = blocks.ifEmpty {
+                if (snapshot.pendingStatusText.isNotBlank()) emptyList() else listOf(
+                    AssistantResponseBlock.Text(
+                        id = handle.nextPendingBlockId("agent-paused"),
+                        text = application.getString(com.zhousl.aether.R.string.operation_resume_paused),
+                    ),
+                )
+            },
+            thoughtDurationMillis = thoughtDurationMillis,
+            outcome = SessionTurnOutcome.Neutral,
+            providerPayloadJson = InterruptedTurnMetadata,
+            statusText = completedReconnectStatus(snapshot.pendingStatusText),
+            statusDetail = snapshot.pendingStatusDetail,
+            handle = handle,
+        )
     }
 
     private fun appendSteerInterruptionMessages(

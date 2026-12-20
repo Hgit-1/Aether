@@ -30,16 +30,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,9 +52,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
@@ -59,7 +66,10 @@ import com.termux.terminal.TerminalColors
 import com.termux.terminal.TextStyle
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
+import com.zhousl.aether.R
 import com.zhousl.aether.runtime.AlpineTerminalLaunchSpec
+import com.zhousl.aether.termux.TermuxInlineFailure
+import com.zhousl.aether.termux.TermuxInlineTerminalException
 import com.zhousl.aether.ui.theme.AetherBackground
 import com.zhousl.aether.ui.theme.AetherOnSurface
 import com.zhousl.aether.ui.theme.AetherOnSurfaceVariant
@@ -69,31 +79,150 @@ import com.zhousl.aether.ui.theme.AetherSurfaceHigher
 import java.io.File
 import kotlin.math.roundToInt
 
+/** Owns the PTY without retaining the AndroidView or its Activity between tab presentations. */
+internal class AlpineTerminalTabSession {
+    var session by mutableStateOf<TerminalSession?>(null)
+        private set
+    var startedIn by mutableStateOf("")
+        private set
+    var title by mutableStateOf("Alpine")
+        private set
+    var finished by mutableStateOf(false)
+        private set
+    private var attachedView: TerminalView? = null
+    private var generationCounter: Int = 0
+
+    fun open(context: Context, spec: AlpineTerminalLaunchSpec) {
+        if (session != null) return
+        val generation = ++generationCounter
+        val client = AetherTerminalSessionClient(
+            context = context.applicationContext,
+            invalidateTerminal = { if (generation == generationCounter) attachedView?.onScreenUpdated() },
+            updateTitle = { if (generation == generationCounter) title = it.ifBlank { "Alpine" } },
+            notifyFinished = { if (generation == generationCounter) finished = true },
+        )
+        startedIn = spec.guestWorkingDirectory
+        session = spec.remoteTerminal?.let { TerminalSession(it, 2_000, client) }
+            ?: TerminalSession(spec.executable, spec.workingDirectory, spec.arguments, spec.environment, 2_000, client)
+    }
+
+    fun attach(view: TerminalView, terminal: TerminalSession) {
+        attachedView = view
+        view.attachSession(terminal)
+    }
+
+    fun detach(view: TerminalView) {
+        if (attachedView === view) attachedView = null
+    }
+
+    fun close() {
+        generationCounter++
+        val terminal = session
+        attachedView = null
+        session = null
+        startedIn = ""
+        title = "Alpine"
+        finished = false
+        // The terminal backend closes remote transports and never signals an unstarted local PTY.
+        terminal?.finishIfRunning()
+    }
+}
+
+/** Kept by AetherViewModel; leaving the workspace, or switching its active tab, does not close it. */
+internal class WorkspaceTerminalSessions(private val maxTabs: Int = 12) {
+    private val sessions = mutableMapOf<Pair<String, Int>, AlpineTerminalTabSession>()
+    var releaseRevision by mutableIntStateOf(0)
+        private set
+
+    fun forTab(scope: String, tabId: Int): AlpineTerminalTabSession? {
+        val key = scope to tabId
+        sessions[key]?.let { return it }
+        if (sessions.size >= maxTabs) return null
+        return AlpineTerminalTabSession().also { sessions[key] = it }
+    }
+
+    fun closeTab(scope: String, tabId: Int) {
+        sessions.remove(scope to tabId)?.let {
+            it.close()
+            releaseRevision++
+        }
+    }
+
+    fun closeScope(scope: String) {
+        val removed = sessions.keys.filter { it.first == scope }
+        removed.forEach { key -> sessions.remove(key)?.close() }
+        if (removed.isNotEmpty()) releaseRevision++
+    }
+
+    fun closeAll() {
+        if (sessions.isEmpty()) return
+        sessions.values.forEach(AlpineTerminalTabSession::close)
+        sessions.clear()
+        releaseRevision++
+    }
+}
+
+internal fun workspaceTerminalRoot(boundRoot: String?, pickedRoot: String?, workspaceRoot: String): String =
+    if (boundRoot != null) {
+        require(boundRoot != workspaceRoot && (pickedRoot == null || pickedRoot == boundRoot)) {
+            "The project terminal folder must match the chat's project."
+        }
+        boundRoot
+    } else pickedRoot ?: workspaceRoot
+
 @Composable
 fun AlpineTerminalScreen(
     createLaunchSpec: suspend () -> Result<AlpineTerminalLaunchSpec>,
     onBack: () -> Unit,
 ) {
+    val terminal = remember { AlpineTerminalTabSession() }
+    DisposableEffect(terminal) { onDispose { terminal.close() } }
+    AlpineTerminalBody(terminal, createLaunchSpec, onBack, workspace = false)
+}
+
+@Composable
+internal fun WorkspaceAlpineTerminalScreen(
+    terminal: AlpineTerminalTabSession,
+    createLaunchSpec: suspend () -> Result<AlpineTerminalLaunchSpec>,
+    onClose: () -> Unit,
+    runtimeLabel: String = "Alpine",
+    onOpenTermux: (() -> Unit)? = null,
+    onOpenRuntimeSettings: (() -> Unit)? = null,
+) {
+    AlpineTerminalBody(
+        terminal, createLaunchSpec, onClose, workspace = true, runtimeLabel = runtimeLabel,
+        onOpenTermux = onOpenTermux, onOpenRuntimeSettings = onOpenRuntimeSettings,
+    )
+}
+
+@Composable
+private fun AlpineTerminalBody(
+    holder: AlpineTerminalTabSession,
+    createLaunchSpec: suspend () -> Result<AlpineTerminalLaunchSpec>,
+    onBack: () -> Unit,
+    workspace: Boolean,
+    runtimeLabel: String = "Alpine",
+    onOpenTermux: (() -> Unit)? = null,
+    onOpenRuntimeSettings: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
-    var launchSpec by remember { mutableStateOf<AlpineTerminalLaunchSpec?>(null) }
+    val appContext = context.applicationContext
+    val launchSpec by rememberUpdatedState(createLaunchSpec)
+    var previousProcess by rememberSaveable { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf("") }
+    var termuxFailure by remember { mutableStateOf<TermuxInlineFailure?>(null) }
+    val launchFailed = stringResource(R.string.workspace_terminal_launch_failed)
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
-    var terminalSession by remember { mutableStateOf<TerminalSession?>(null) }
-    var title by remember { mutableStateOf("Alpine") }
     var controlDown by remember { mutableStateOf(false) }
     var altDown by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val terminalTextSizePx = remember(context) { defaultTermuxTerminalTextSizePx(context) }
     val terminalTypeface = remember(context) { embeddedTerminalTypeface(context) }
     val isDarkTheme = isSystemInDarkTheme()
-    val terminalBackgroundColor = remember(isDarkTheme) {
-        if (isDarkTheme) AndroidColor.BLACK else AndroidColor.WHITE
-    }
-    val terminalTextColor = remember(isDarkTheme) {
-        if (isDarkTheme) AndroidColor.WHITE else AndroidColor.BLACK
-    }
+    val terminalBackgroundColor = if (isDarkTheme) AndroidColor.BLACK else AndroidColor.WHITE
+    val terminalTextColor = if (isDarkTheme) AndroidColor.WHITE else AndroidColor.BLACK
 
-    // Configure terminal color scheme for current theme
     LaunchedEffect(isDarkTheme) {
         val colorScheme = TerminalColors.COLOR_SCHEME
         colorScheme.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND] = terminalBackgroundColor
@@ -101,109 +230,104 @@ fun AlpineTerminalScreen(
         colorScheme.setCursorColorForBackground()
     }
 
-    LaunchedEffect(createLaunchSpec) {
-        val result = createLaunchSpec()
-        result.fold(
-            onSuccess = { launchSpec = it },
-            onFailure = { errorMessage = it.message ?: "Unable to start Alpine terminal." },
-        )
-    }
-
-    DisposableEffect(terminalSession) {
-        val session = terminalSession
-        onDispose {
-            session?.finishIfRunning()
+    LaunchedEffect(holder, attempt) {
+        if (holder.session != null) {
+            if (workspace) previousProcess = true
+        } else if (!workspace || !previousProcess) {
+            launchSpec().fold(
+                onSuccess = {
+                    holder.open(appContext, it)
+                    if (workspace) previousProcess = true
+                },
+                onFailure = {
+                    termuxFailure = (it as? TermuxInlineTerminalException)?.failure
+                    if (termuxFailure == null) errorMessage = it.message?.takeIf(String::isNotBlank) ?: launchFailed
+                },
+            )
         }
     }
 
+    val terminal = holder.session
+    val interrupted = workspace && previousProcess && terminal == null
+    val status = when {
+        termuxFailure == TermuxInlineFailure.PythonMissing -> stringResource(R.string.workspace_termux_missing_python)
+        termuxFailure == TermuxInlineFailure.Setup -> stringResource(R.string.workspace_termux_setup)
+        termuxFailure == TermuxInlineFailure.Timeout -> stringResource(R.string.workspace_termux_timeout)
+        errorMessage.isNotBlank() -> errorMessage
+        holder.finished -> stringResource(R.string.workspace_terminal_exited)
+        interrupted -> stringResource(R.string.workspace_terminal_interrupted)
+        else -> null
+    }
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AetherBackground)
-            .imePadding()
-            .navigationBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(AetherBackground).then(
+            if (workspace) Modifier else Modifier.imePadding().navigationBarsPadding(),
+        ),
     ) {
-        TerminalTopBar(
-            title = title,
-            onBack = onBack,
-        )
+        TerminalTopBar(if (workspace) runtimeLabel else holder.title, holder.startedIn, workspace, onBack)
 
-        val spec = launchSpec
         when {
-            spec == null && errorMessage.isBlank() -> {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center),
-                        color = AetherOnSurface,
-                    )
+            status != null -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(status, color = AetherOnSurfaceVariant)
+                    TextButton(onClick = {
+                        holder.close()
+                        previousProcess = false
+                        errorMessage = ""
+                        termuxFailure = null
+                        attempt++
+                    }) { Text(stringResource(R.string.workspace_terminal_restart)) }
+                    if (termuxFailure == TermuxInlineFailure.PythonMissing && onOpenTermux != null) {
+                        TextButton(onClick = onOpenTermux) { Text(stringResource(R.string.termux_open_termux)) }
+                    }
+                    if ((termuxFailure == TermuxInlineFailure.Setup || termuxFailure == TermuxInlineFailure.Timeout)
+                        && onOpenRuntimeSettings != null
+                    ) {
+                        TextButton(onClick = onOpenRuntimeSettings) { Text(stringResource(R.string.settings_title)) }
+                    }
                 }
             }
-
-            errorMessage.isNotBlank() -> {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    Text(
-                        text = errorMessage,
-                        color = AetherOnSurfaceVariant,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 24.dp),
-                    )
-                }
+            terminal == null -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                CircularProgressIndicator(Modifier.align(Alignment.Center), color = AetherOnSurface)
             }
-
-            spec != null -> {
-                AndroidView(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    factory = { viewContext ->
-                        val view = TerminalView(viewContext, null).apply {
-                            setBackgroundColor(terminalBackgroundColor)
-                            setTextSize(terminalTextSizePx)
-                            setTypeface(terminalTypeface)
-                            isFocusable = true
-                            isFocusableInTouchMode = true
-                        }
-                        val sessionClient = AetherTerminalSessionClient(
-                            context = viewContext,
-                            invalidateTerminal = { view.onScreenUpdated() },
-                            updateTitle = { newTitle -> title = newTitle.ifBlank { "Alpine" } },
-                        )
-                        val session = TerminalSession(
-                            spec.executable,
-                            spec.workingDirectory,
-                            spec.arguments,
-                            spec.environment,
-                            2_000,
-                            sessionClient,
-                        )
-                        val viewClient = AetherTerminalViewClient(view)
-                        view.setTerminalViewClient(viewClient)
-                        view.attachSession(session)
+            else -> AndroidView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                factory = { viewContext ->
+                    val view = TerminalView(viewContext, null).apply {
+                        setBackgroundColor(terminalBackgroundColor)
+                        setTextSize(terminalTextSizePx)
+                        setTypeface(terminalTypeface)
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                    }
+                    view.setTerminalViewClient(AetherTerminalViewClient(view))
+                    holder.attach(view, terminal)
+                    // Tab and sidebar restores must not steal focus or raise the keyboard.
+                    if (!workspace) {
                         view.requestFocus()
-                        view.post {
-                            view.updateSize()
-                            showKeyboard(view.context, view)
-                        }
-                        terminalView = view
-                        terminalSession = session
-                        view
-                    },
-                    update = { view ->
-                        view.setBackgroundColor(terminalBackgroundColor)
-                        view.setTextSize(terminalTextSizePx)
-                        view.setTypeface(terminalTypeface)
-                        terminalView = view
-                        view.requestFocus()
-                    },
-                )
-            }
+                        view.post { if (view.isAttachedToWindow) showKeyboard(view.context, view) }
+                    }
+                    terminalView = view
+                    view
+                },
+                onRelease = { view ->
+                    holder.detach(view)
+                    if (terminalView === view) terminalView = null
+                },
+                update = { view ->
+                    view.setBackgroundColor(terminalBackgroundColor)
+                    view.setTextSize(terminalTextSizePx)
+                    view.setTypeface(terminalTypeface)
+                },
+            )
         }
 
-        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        if (status == null) CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
             TerminalExtraKeysBar(
                 terminalView = terminalView,
-                terminalSession = terminalSession,
+                terminalSession = terminal,
                 controlDown = controlDown,
                 altDown = altDown,
                 onControlDownChange = { controlDown = it },
@@ -214,34 +338,37 @@ fun AlpineTerminalScreen(
 }
 
 @Composable
-private fun TerminalTopBar(
-    title: String,
-    onBack: () -> Unit,
-) {
+private fun TerminalTopBar(title: String, startedIn: String, workspace: Boolean, onBack: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
+        modifier = Modifier.fillMaxWidth()
+            .then(if (workspace) Modifier else Modifier.statusBarsPadding())
             .background(AetherBackground.copy(alpha = 0.86f))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier
-                .padding(end = 12.dp)
-                .background(AetherSurface, CircleShape)
-                .clickable(onClick = onBack)
-                .padding(10.dp),
+            modifier = Modifier.padding(end = 12.dp).background(AetherSurface, CircleShape)
+                .clickable(onClick = onBack).padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Back",
+                imageVector = if (workspace) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = if (workspace) stringResource(R.string.workspace_terminal_close)
+                    else stringResource(R.string.project_viewer_back),
                 tint = AetherOnSurface,
                 modifier = Modifier.padding(2.dp),
             )
         }
-        Text(text = title, color = AetherOnSurface)
+        Column {
+            Text(text = title, color = AetherOnSurface)
+            if (workspace && startedIn.isNotBlank()) Text(
+                text = stringResource(R.string.workspace_terminal_cwd, startedIn),
+                color = AetherOnSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 12.sp,
+            )
+        }
     }
 }
 
@@ -331,6 +458,7 @@ private class AetherTerminalSessionClient(
     private val context: Context,
     private val invalidateTerminal: () -> Unit,
     private val updateTitle: (String) -> Unit,
+    private val notifyFinished: () -> Unit,
 ) : TerminalSessionClient {
     override fun onTextChanged(changedSession: TerminalSession) {
         invalidateTerminal()
@@ -341,6 +469,7 @@ private class AetherTerminalSessionClient(
     }
 
     override fun onSessionFinished(finishedSession: TerminalSession) {
+        notifyFinished()
         invalidateTerminal()
     }
 

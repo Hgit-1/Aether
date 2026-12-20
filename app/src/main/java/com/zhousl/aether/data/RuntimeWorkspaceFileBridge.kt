@@ -28,12 +28,14 @@ class RuntimeWorkspaceFileBridge(
         attachmentId: String,
         displayName: String,
         mode: AgentWorkspaceMode = AgentWorkspaceMode.Shared,
+        requiredRuntimeId: LocalRuntimeId? = null,
         onProgress: (WorkspaceImportProgress) -> Unit = {},
     ): Result<ImportedWorkspaceFile> {
         val preferredRuntimeId = runtimeRouter.runtimeFor(settings, null)?.id
             ?: settings.defaultRuntimeId
             ?: LocalRuntimeId.Alpine
-        val runtimeOrder = listOf(preferredRuntimeId, preferredRuntimeId.alternate()).distinct()
+        val runtimeOrder = requiredRuntimeId?.let(::listOf)
+            ?: listOf(preferredRuntimeId, preferredRuntimeId.alternate()).distinct()
         val failures = mutableListOf<String>()
 
         runtimeOrder.forEach { runtimeId ->

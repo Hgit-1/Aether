@@ -1,0 +1,30 @@
+<resources>
+    <string name="html_ann_inert">Safe HTML structure preview · CSS layout and scripts are not run</string>
+    <string name="html_ann_done">Done</string>
+    <string name="html_ann_pick">Annotate</string>
+    <string name="html_ann_loading">Reading the HTML structure…</string>
+    <string name="html_ann_empty">No annotatable HTML elements.</string>
+    <string name="html_ann_hint">Choose an element to annotate.</string>
+    <string name="html_ann_truncated">Large document: only the first supported elements are shown.</string>
+    <string name="html_ann_queue">%1$d queued</string>
+    <string name="html_ann_send">Add to chat draft</string>
+    <string name="html_ann_ask">Ask</string>
+    <string name="html_ann_edit">Request change</string>
+    <string name="html_ann_question">Ask about this element</string>
+    <string name="html_ann_changes">Describe your changes</string>
+    <string name="html_ann_editor">Element annotation</string>
+    <string name="html_ann_save">Queue annotation</string>
+    <string name="html_ann_cancel">Cancel</string>
+    <string name="html_ann_review">Queued annotations</string>
+    <string name="html_ann_remove">Remove</string>
+    <string name="html_ann_fg">Text color</string>
+    <string name="html_ann_bg">Background</string>
+    <string name="html_ann_font_size">Font size · %1$d</string>
+    <string name="html_ann_weight">Weight</string>
+    <string name="html_ann_normal">Regular</string>
+    <string name="html_ann_medium">Semibold</string>
+    <string name="html_ann_bold">Bold</string>
+    <string name="html_ann_opacity">Opacity · %1$d%%</string>
+    <string name="html_ann_style_only">Style changes are only previewed here. They do not write to the project.</string>
+    <string name="html_ann_clear">Reset style</string>
+</resources>

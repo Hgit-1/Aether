@@ -1,0 +1,22 @@
+<resources>
+    <string name="project_workspace_title">Projects</string>
+    <string name="project_workspace_viewer">Open viewer</string>
+    <string name="project_workspace_scope">Create a folder or choose an existing one in Alpine’s /workspace. The project opens in its own conversation.</string>
+    <string name="project_workspace_folder">Choose project folder</string>
+    <string name="project_workspace_up">Parent folder</string>
+    <string name="project_workspace_add">Add project</string>
+    <string name="project_workspace_use_folder">Use this folder</string>
+    <string name="project_workspace_close">Close</string>
+    <string name="project_workspace_back">Back</string>
+    <string name="project_workspace_open_error">Could not open this project.</string>
+    <string name="project_workspace_render_fallback">This preview could not be rendered.</string>
+    <string name="project_workspace_new">New project</string>
+    <string name="project_workspace_create">Create</string>
+    <string name="project_workspace_existing">Choose existing folder</string>
+    <string name="project_workspace_folder_name">Folder name</string>
+    <string name="project_workspace_create_in">Create in %1$s</string>
+    <string name="project_workspace_empty_folder">No subfolders yet. You can create one here.</string>
+    <string name="project_workspace_name_exists">That name is already in use. Pick another name or open the existing folder.</string>
+    <string name="project_workspace_name_invalid">The folder name or location is not valid. Choose a single folder name under /workspace.</string>
+    <string name="project_workspace_ordinary_chats">Ordinary chats</string>
+</resources>

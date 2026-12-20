@@ -1,0 +1,12 @@
+<resources>
+    <string name="workspace_terminal_launch_failed">Could not start the Alpine terminal.</string>
+    <string name="workspace_terminal_exited">The terminal exited.</string>
+    <string name="workspace_terminal_interrupted">The previous terminal was interrupted. Its process was not restored.</string>
+    <string name="workspace_terminal_restart">Start a new shell</string>
+    <string name="workspace_terminal_close">Close terminal</string>
+    <string name="workspace_terminal_capacity">Close another terminal tab before opening a new shell.</string>
+    <string name="workspace_terminal_cwd">Starting directory: %1$s</string>
+    <string name="workspace_termux_missing_python">The Termux terminal needs Python. Open Termux and run pkg install python, then retry here.</string>
+    <string name="workspace_termux_setup">Termux did not start the terminal. Check Android command permission and allow-external-apps in Termux.</string>
+    <string name="workspace_termux_timeout">Termux did not connect to the inline terminal. Check Termux setup and retry.</string>
+</resources>

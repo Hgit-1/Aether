@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="composer_camera_capture">拍照</string>
+    <string name="composer_camera_unavailable">无法打开系统相机，可以从相册选择照片。</string>
+    <string name="composer_camera_invalid">相机未返回可用的照片。</string>
+    <string name="composer_camera_not_attached">无法将照片添加到原对话草稿。</string>
+    <string name="composer_stop_response">停止生成</string>
+</resources>

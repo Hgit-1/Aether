@@ -1,0 +1,8 @@
+<resources>
+    <string name="chat_viewer_workspace_title">对话工作区</string>
+    <string name="chat_viewer_no_folder">未选择工作文件夹</string>
+    <string name="chat_viewer_choose_folder">选择文件夹</string>
+    <string name="chat_viewer_change_folder">更换</string>
+    <string name="chat_viewer_clear_folder">解除关联</string>
+    <string name="chat_viewer_folder_scope">仅查看 Alpine 工作文件夹，不会移动对话或改变 Agent 的工作目录。</string>
+</resources>

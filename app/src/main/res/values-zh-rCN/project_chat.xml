@@ -1,0 +1,3 @@
+<resources>
+    <string name="project_chat_workspace_unavailable">无法使用此项目会话绑定的 Alpine 文件夹。请确认文件夹仍存在，再从「项目」重新打开。助手没有在其他目录运行。</string>
+</resources>

@@ -1,0 +1,59 @@
+package com.zhousl.aether.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.zhousl.aether.R
+import com.zhousl.aether.data.LocalRuntimeId
+
+/** The workspace terminal follows the app's selected default, not the agent's execution runtime. */
+@Composable
+internal fun WorkspacePreferredTerminal(
+    runtime: LocalRuntimeId?,
+    terminalReady: Boolean,
+    onOpenTermux: () -> Unit,
+    onOpenRuntimeSettings: () -> Unit,
+    alpineContent: @Composable () -> Unit,
+    termuxContent: (@Composable () -> Unit)? = null,
+) {
+    if (runtime == LocalRuntimeId.Alpine && terminalReady) {
+        alpineContent()
+        return
+    }
+    if (runtime == LocalRuntimeId.Termux && terminalReady && termuxContent != null) {
+        termuxContent()
+        return
+    }
+
+    val canOpenTermux = runtime == LocalRuntimeId.Termux && terminalReady
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        when (runtime) {
+            LocalRuntimeId.Termux -> Text("Termux", style = MaterialTheme.typography.titleMedium)
+            LocalRuntimeId.Alpine -> Text("Alpine", style = MaterialTheme.typography.titleMedium)
+            else -> Unit
+        }
+        if (!canOpenTermux) {
+            Text(
+                stringResource(R.string.settings_runtime_defaults_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FilledTonalButton(onClick = if (canOpenTermux) onOpenTermux else onOpenRuntimeSettings) {
+            Text(stringResource(if (canOpenTermux) R.string.termux_open_termux else R.string.settings_title))
+        }
+    }
+}

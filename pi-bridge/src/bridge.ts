@@ -99,6 +99,7 @@ import {
   sanitizeUrl,
 } from "./debug.js";
 import { reserveProtocolStdout, writeProtocolFrame } from "./protocol-output.js";
+import { OperationRecovery } from "./operation-recovery.js";
 
 reserveProtocolStdout();
 registerBunOAuthFlows();
@@ -207,12 +208,14 @@ interface PendingAetherHostCall {
 
 interface AgentSessionState {
   sessionId: string;
+  operationRecovery: OperationRecovery;
   configSignature: string;
   toolSignature: string;
   extensionSignature: string;
   skillSignature: string;
   workspaceDirectory: string;
   termuxWorkspaceDirectory: string;
+  projectWorkspacePinned: boolean;
   runtime: "alpine" | "termux";
   platform: "android" | "ios";
   chromeEnabled: boolean;
@@ -2126,6 +2129,11 @@ function platformForPayload(payload: JsonObject): "android" | "ios" {
   return asString(payload.platform).trim().toLowerCase() === "ios" ? "ios" : "android";
 }
 
+function projectWorkspacePinnedFor(payload: JsonObject): boolean {
+  return platformForPayload(payload) === "android" &&
+    (asBoolean(payload.project_workspace_pinned, false) || asString(payload.session_id).startsWith("android-project-"));
+}
+
 function activeNativeToolNames(runtime: "alpine" | "termux"): string[] {
   return runtime === "termux"
     ? ["read", "bash", "edit", "write"]
@@ -2225,7 +2233,8 @@ function createAgentHostToolDefinition(
     parameters: hostToolSchema(definition),
     executionMode: definition.execution_mode,
     execute: (toolCallId, args, signal, onUpdate) =>
-      requestAgentHostTool(state, definition, toolCallId, args, signal, onUpdate),
+      state.operationRecovery.withReceipt(definition.name,
+        () => requestAgentHostTool(state, definition, toolCallId, args, signal, onUpdate), signal),
   };
 }
 
@@ -2574,12 +2583,20 @@ function observedBashDefinition(state: AgentSessionState): ReturnType<typeof cre
 
 function nativeToolDefinitions(state: AgentSessionState): ToolDefinition<any, any, any>[] {
   const cwd = state.workspaceDirectory;
+  const journal = (tool: ToolDefinition<any, any, any>): ToolDefinition<any, any, any> => ({
+    ...tool,
+    execute: (id, args, signal, onUpdate, context) => state.operationRecovery.withReceipt(
+      tool.name,
+      () => Promise.resolve(tool.execute(id, args, signal, onUpdate, context)),
+      signal,
+    ),
+  });
   return [
     createReadToolDefinition(cwd, { operations: dynamicReadOperations(state) }),
-    state.observeComputer ? observedBashDefinition(state)
-      : createBashToolDefinition(cwd, { operations: dynamicBashOperations(state) }),
-    createEditToolDefinition(cwd, { operations: dynamicEditOperations(state) }),
-    createWriteToolDefinition(cwd, { operations: dynamicWriteOperations(state) }),
+    journal(state.observeComputer ? observedBashDefinition(state)
+      : createBashToolDefinition(cwd, { operations: dynamicBashOperations(state) })),
+    journal(createEditToolDefinition(cwd, { operations: dynamicEditOperations(state) })),
+    journal(createWriteToolDefinition(cwd, { operations: dynamicWriteOperations(state) })),
     createGrepToolDefinition(cwd),
     createFindToolDefinition(cwd),
     createLsToolDefinition(cwd),
@@ -2590,7 +2607,7 @@ function applyRuntimeToolResult(payload: JsonObject): void {
   if (asString(payload.tool_name) !== "aether_runtime_manage" || asBoolean(payload.is_error, false)) return;
   const sessionId = asString(payload.session_id).trim();
   const state = agentSessions.get(sessionId);
-  if (!state) return;
+  if (!state || state.projectWorkspacePinned) return;
   const raw = asString(payload.raw_output_json, asString(payload.output_json));
   let result: JsonObject;
   try {
@@ -2626,7 +2643,7 @@ function sessionSettings(payload: JsonObject, config: ModelConfig): SettingsMana
       },
     },
     images: { autoResize: true, blockImages: false },
-  }, { projectTrusted: asBoolean(payload.workspace_trusted, false) });
+  }, { projectTrusted: !projectWorkspacePinnedFor(payload) && asBoolean(payload.workspace_trusted, false) });
 }
 
 function stringArray(value: unknown): string[] {
@@ -2959,16 +2976,20 @@ async function resolveNativeExtensionSet(
   workspaceDirectory: string,
   configuredExtensionPaths: string[],
   loadOptions: NativeExtensionLoadOptions,
+  projectWorkspacePinned: boolean,
 ): Promise<{ extensionPaths: string[]; signature: string }> {
   const disabledPaths = new Set(
     loadOptions.disabledExtensionPaths.map((entry) => path.resolve(entry)),
   );
+  // Adding a folder is not consent to import executable extensions from that folder.
+  const extensionDiscoveryDirectory = projectWorkspacePinned ? os.homedir() : workspaceDirectory;
   const discoveredPaths = discoverAetherExtensionPaths(
-    workspaceDirectory,
+    extensionDiscoveryDirectory,
     configuredExtensionPaths,
+    !projectWorkspacePinned,
   ).filter((candidate) => !nativeExtensionPathIsDisabled(candidate, disabledPaths));
   const packagePaths = await discoverPackageExtensionPaths(
-    workspaceDirectory,
+    extensionDiscoveryDirectory,
     new Set(loadOptions.disabledPackageSources),
   );
   const extensionPaths = [...new Set([...discoveredPaths, ...packagePaths])].sort();
@@ -2986,7 +3007,11 @@ async function createNativeAgentSession(
 ): Promise<AgentSessionState> {
   const workspaceDirectory = asString(payload.workspace_directory, process.cwd()) || process.cwd();
   const termuxWorkspaceDirectory = asString(payload.termux_workspace_directory, workspaceDirectory) || workspaceDirectory;
+  const projectWorkspacePinned = projectWorkspacePinnedFor(payload);
   let runtime = runtimeForPayload(payload);
+  if (projectWorkspacePinned && (!path.isAbsolute(asString(payload.workspace_directory)) || runtime !== "alpine")) {
+    throw new Error("An Android project session requires an explicit Alpine working directory.");
+  }
   const platform = platformForPayload(payload);
   const built = await buildModelRuntime(config);
   const settingsManager = sessionSettings(payload, config);
@@ -3003,6 +3028,7 @@ async function createNativeAgentSession(
         disabledExtensionPaths: stringArray(payload.disabled_extension_paths),
         disabledPackageSources: stringArray(payload.disabled_package_sources),
       },
+      projectWorkspacePinned,
     );
   const resourceLoader = new DefaultResourceLoader({
     cwd: workspaceDirectory,
@@ -3014,9 +3040,12 @@ async function createNativeAgentSession(
     appendSystemPrompt: [asString(payload.system_prompt)].filter(Boolean),
   });
   await resourceLoader.reload({
-    resolveProjectTrust: async () => asBoolean(payload.workspace_trusted, false),
+    resolveProjectTrust: async () => !projectWorkspacePinned && asBoolean(payload.workspace_trusted, false),
   });
   const { manager, existed } = await createSessionManager(sessionId, workspaceDirectory, payload);
+  if (projectWorkspacePinned && manager.getHeader()?.cwd !== workspaceDirectory) {
+    throw new Error("The persisted Pi session does not belong to this project working directory.");
+  }
   if (!existed) history.forEach((message) => manager.appendMessage(message as never));
   if (existed) {
     const runtimeEntry = manager.getEntries().findLast((entry) =>
@@ -3024,17 +3053,23 @@ async function createNativeAgentSession(
     );
     if (runtimeEntry?.type === "custom") {
       const persistedRuntime = asString(asObject(runtimeEntry.data).runtime);
+      const persistedCwd = asString(asObject(runtimeEntry.data).cwd);
+      if (projectWorkspacePinned && (persistedRuntime !== "alpine" || (persistedCwd && persistedCwd !== workspaceDirectory))) {
+        throw new Error("The persisted Pi runtime does not match this Android project.");
+      }
       if (persistedRuntime === "alpine" || persistedRuntime === "termux") runtime = persistedRuntime;
     }
   }
   const state = {
     sessionId,
+    operationRecovery: recoveryForPayload(payload, sessionId),
     configSignature: modelConfigSignature(config),
     toolSignature: hostToolSignature(allowedHostToolDefinitions(payload.host_tools, platform)),
     extensionSignature,
     skillSignature: JSON.stringify(stringArray(payload.skill_paths).sort()),
     workspaceDirectory,
     termuxWorkspaceDirectory,
+    projectWorkspacePinned,
     runtime,
     platform,
     chromeEnabled: platform === "android" && asBoolean(payload.chrome_enabled, false),
@@ -3184,7 +3219,13 @@ async function ensureNativeSessionForRequest(payload: JsonObject): Promise<Agent
   const sessionId = asString(payload.session_id).trim();
   if (!sessionId) throw new Error("session_id is required for Pi AgentSession operations.");
   const existing = agentSessions.get(sessionId);
-  if (existing) return existing;
+  if (existing) {
+    if (existing.projectWorkspacePinned && asString(payload.workspace_directory) &&
+        asString(payload.workspace_directory) !== existing.workspaceDirectory) {
+      throw new Error("This Android project already has a different working directory.");
+    }
+    return existing;
+  }
   const config = normalizeModelConfig(payload.model_config ?? defaultModelConfig);
   if (!config) throw new Error(`Unknown Pi session: ${sessionId}`);
   return createNativeAgentSession(sessionId, payload, config, []);
@@ -3315,6 +3356,7 @@ async function prepareNativeAgentSession(
   const signature = hostToolSignature(allowedHostToolDefinitions(payload.host_tools, platform));
   const configuredExtensionPaths = stringArray(payload.extension_paths);
   const workspaceDirectory = asString(payload.workspace_directory, process.cwd()) || process.cwd();
+  const projectWorkspacePinned = projectWorkspacePinnedFor(payload);
   const { signature: extensionSignature } = await resolveNativeExtensionSet(
     workspaceDirectory,
     configuredExtensionPaths,
@@ -3322,10 +3364,15 @@ async function prepareNativeAgentSession(
       disabledExtensionPaths: stringArray(payload.disabled_extension_paths),
       disabledPackageSources: stringArray(payload.disabled_package_sources),
     },
+    projectWorkspacePinned,
   );
   const skillSignature = JSON.stringify(stringArray(payload.skill_paths).sort());
   const existing = agentSessions.get(sessionId);
+  if (existing?.projectWorkspacePinned && existing.workspaceDirectory !== workspaceDirectory) {
+    throw new Error("This Android project already has a different working directory.");
+  }
   const reusable = existing &&
+    existing.projectWorkspacePinned === projectWorkspacePinned &&
     existing.observeComputer === (platform === "ios" && asBoolean(payload.observe_computer, false)) &&
     existing.configSignature === modelConfigSignature(config) &&
     existing.toolSignature === signature &&
@@ -3371,10 +3418,32 @@ async function runNativeAgentPrompt(
   }
 }
 
+function recoveryForPayload(payload: JsonObject, sessionId: string): OperationRecovery {
+  return OperationRecovery.forSession(
+    asString(payload.session_directory, path.join(os.homedir(), ".aether", "agent-sessions")),
+    sessionId,
+  );
+}
+
+function wasLegacyRecoveryCommand(message: string): boolean {
+  return /^\/recovery(?:\s+(?:verify|continue|allow-repeat)\s+[a-f0-9-]{8,36})?$/.test(message.trim());
+}
+
+function legacyRecoveryResponse(): JsonObject {
+  return {
+    assistant_text: "Recovery no longer needs confirmation. Send a new instruction normally; nothing was replayed.",
+    stop_reason: "stop",
+    local_recovery: true,
+  };
+}
+
 async function runNativeAgentTurn(id: string, payload: JsonObject): Promise<JsonObject> {
   const messages = normalizeMessages(payload.messages);
   const prompt = promptFromLastUserMessage(messages);
+  if (wasLegacyRecoveryCommand(prompt.text)) return legacyRecoveryResponse();
   const { state, reused } = await prepareNativeAgentSession(payload, prompt.history);
+  const interrupted = await state.operationRecovery.noticeInterrupted();
+  if (interrupted > 0) writeEvent(id, "operation_interrupted", { count: interrupted });
   // Navigation must happen AFTER preparation: a model/tool/skill change can
   // recreate AgentSession and reopen the JSONL's last appended (old) leaf.
   // Keeping the fork in run_turn also survives bridge restarts between turns.
@@ -3412,6 +3481,7 @@ async function runNativeAgentTurn(id: string, payload: JsonObject): Promise<Json
   const message = await runNativeAgentPrompt(id, state, prompt.text, prompt.images);
   return {
     ...assistantPayload(message),
+    ...(interrupted > 0 ? { interrupted_operation_count: interrupted } : {}),
     usage: turnUsagePayload(state),
     ...(await credentialPayload(state.credentialStore)),
     session_id: state.session.sessionId,
@@ -3437,6 +3507,7 @@ async function followUpNativeAgentSession(id: string, payload: JsonObject): Prom
   const state = agentSessions.get(asString(payload.session_id).trim());
   if (!state) throw new Error(`Unknown Pi session: ${asString(payload.session_id)}`);
   const prompt = nativeBridgePrompt(payload.message);
+  if (wasLegacyRecoveryCommand(prompt.text)) return legacyRecoveryResponse();
   if (state.session.isStreaming) {
     await state.session.followUp(prompt.text, prompt.images);
     await state.session.waitForIdle();
@@ -3451,8 +3522,11 @@ async function followUpNativeAgentSession(id: string, payload: JsonObject): Prom
   }
   // An injected message delivered to an idle session continues the turn that was
   // already reported, so its usage keeps accumulating instead of restarting.
+  const interrupted = await state.operationRecovery.noticeInterrupted();
+  if (interrupted > 0) writeEvent(id, "operation_interrupted", { count: interrupted });
   return {
     ...assistantPayload(await runNativeAgentPrompt(id, state, prompt.text, prompt.images, false)),
+    ...(interrupted > 0 ? { interrupted_operation_count: interrupted } : {}),
     usage: turnUsagePayload(state),
     developer_role_unsupported_detected:
       state.compatibilityFallbackState.developerRoleUnsupportedDetected,
@@ -3780,6 +3854,7 @@ async function reloadAllExtensionSessions(
       state.workspaceDirectory,
       state.configuredExtensionPaths,
       loadOptions,
+      state.projectWorkspacePinned,
     );
     const requiresRecreation = extensionSignature !== state.extensionSignature;
     const scheduled = !state.session.isIdle;

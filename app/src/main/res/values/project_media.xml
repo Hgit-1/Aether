@@ -1,0 +1,5 @@
+<resources>
+    <string name="project_media_error">Could not preview this media. The format, codec, or size may not be supported.</string>
+    <string name="project_media_play">Play</string>
+    <string name="project_media_pause">Pause</string>
+</resources>

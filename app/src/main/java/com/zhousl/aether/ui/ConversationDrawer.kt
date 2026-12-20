@@ -188,6 +188,7 @@ fun ConversationDrawer(
     onExportSession: (ChatSession) -> Unit,
     onDeleteSession: (String) -> Unit,
     onSettingsSelected: () -> Unit,
+    projectSection: SharedDrawerProjectSection? = null,
 ) {
     AetherConversationDrawer(
         sessions = sessions.map { session ->
@@ -212,6 +213,7 @@ fun ConversationDrawer(
         },
         onDeleteSession = onDeleteSession,
         onSettingsSelected = onSettingsSelected,
+        projectSection = projectSection,
         headerContent = {
             AetherExtensionSlot(AetherExtensionSlotDrawerHeader)
         },

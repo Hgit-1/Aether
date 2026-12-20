@@ -51,6 +51,7 @@ class PiAgentRunner(
         workspaceDirectory: String,
         termuxWorkspaceDirectory: String,
         runtimeId: LocalRuntimeId = LocalRuntimeId.Alpine,
+        projectWorkspacePinned: Boolean = false,
         skillPaths: List<String> = emptyList(),
         activeSkills: List<ActiveSkillContext> = emptyList(),
         selfManagementTool: AetherSelfManagementTool? = null,
@@ -130,7 +131,8 @@ class PiAgentRunner(
                         JSONArray(skillPaths),
                     )
                     put("workspace_directory", workspaceDirectory)
-                    put("workspace_trusted", true)
+                    put("workspace_trusted", !projectWorkspacePinned)
+                    if (projectWorkspacePinned) put("project_workspace_pinned", true)
                     put("termux_workspace_directory", termuxWorkspaceDirectory)
                     // Pi extensions are installed in Alpine's guest home even
                     // when the selected chat runtime is Termux.
@@ -152,6 +154,7 @@ class PiAgentRunner(
                         AetherToolExecutor.hostToolDefinitions(
                             selfManagementTool = selfManagementTool,
                             agentModeEnabled = agentModeEnabled,
+                            allowRuntimeSwitch = !projectWorkspacePinned,
                         ),
                     )
                 }
@@ -193,6 +196,7 @@ class PiAgentRunner(
                                 agentModeEnabled = agentModeEnabled,
                                 currentRuntimeId = { currentRuntimeId },
                                 onRuntimeChanged = { currentRuntimeId = it },
+                                projectWorkspacePinned = projectWorkspacePinned,
                                 updatedSystemPrompt = prompt,
                             )
                         }
@@ -222,6 +226,7 @@ class PiAgentRunner(
                                     agentModeEnabled = agentModeEnabled,
                                     currentRuntimeId = { currentRuntimeId },
                                     onRuntimeChanged = { currentRuntimeId = it },
+                                    projectWorkspacePinned = projectWorkspacePinned,
                                     updatedSystemPrompt = prompt,
                                 )
                             } finally {
@@ -435,8 +440,8 @@ class PiAgentRunner(
                                 }
                             },
                         )
-                        forwardInjectedMessages()
-                        while (true) {
+                        if (!response.optBoolean("local_recovery")) forwardInjectedMessages()
+                        while (!response.optBoolean("local_recovery")) {
                             val injected = deferredInjectedMessages.poll() ?: break
                             response = bridge.followUp(
                                 sessionId = resolvedSessionId,
@@ -479,6 +484,7 @@ class PiAgentRunner(
                             runtime = completion.runtime,
                             cwd = completion.cwd,
                             piEntryIds = appendedPiEntryIds.toList(),
+                            isLocalRecovery = completion.isLocalRecovery,
                         )
                     } finally {
                         pollingJob.cancelAndJoin()
@@ -510,6 +516,7 @@ class PiAgentRunner(
         agentModeEnabled: Boolean,
         currentRuntimeId: () -> LocalRuntimeId,
         onRuntimeChanged: suspend (LocalRuntimeId) -> Unit,
+        projectWorkspacePinned: Boolean,
         updatedSystemPrompt: () -> String,
     ) {
         val toolRequestId = payload.optString("tool_request_id").trim()
@@ -522,7 +529,9 @@ class PiAgentRunner(
 
         val argumentsJson = payload.argumentsJson()
         val executor = toolExecutor
-        if (executor == null || !AetherToolExecutor.supports(toolName)) {
+        if (executor == null || !AetherToolExecutor.supports(toolName) ||
+            (projectWorkspacePinned && toolName == "aether_runtime_manage")
+        ) {
             bridge.sendHostToolResult(
                 hostToolPayload(
                     sessionId = sessionId,
@@ -790,6 +799,9 @@ private fun List<LlmMessage>.withSelectedSkillCommand(skillName: String?): List<
     val userIndex = indexOfLast { it.role == "user" }
     if (userIndex < 0) return this
     val user = get(userIndex)
+    val recoveryCommand = (user.contentParts.singleOrNull() as? LlmTextPart)?.text?.trim()
+    // Recovery commands belong to the local bridge, not the selected Skill.
+    if (recoveryCommand == "/recovery" || recoveryCommand?.startsWith("/recovery ") == true) return this
     val textIndex = user.contentParts.indexOfFirst { it is LlmTextPart }
     val command = "/skill:$name"
     val updatedParts = if (textIndex >= 0) {

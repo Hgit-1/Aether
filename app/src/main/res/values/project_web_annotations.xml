@@ -1,0 +1,22 @@
+<resources>
+    <string name="project_web_annotations_ask">Ask</string>
+    <string name="project_web_annotations_change">Request change</string>
+    <string name="project_web_annotations_heading">Web element annotations</string>
+    <string name="project_web_annotations_loading">Wait for the page to load.</string>
+    <string name="project_web_annotations_unavailable">This page or system WebView does not support element selection.</string>
+    <string name="project_web_annotations_no_target">No selectable element here. Tap another part of the page.</string>
+    <string name="project_web_annotations_select">Pick an element on the page</string>
+    <string name="project_web_annotations_exit">Exit selection</string>
+    <string name="project_web_annotations_count">%1$d saved annotations</string>
+    <string name="project_web_annotations_to_draft">Add to chat draft</string>
+    <string name="project_web_annotations_save">Save annotation</string>
+    <string name="project_web_annotations_ask_hint">What do you want to ask?</string>
+    <string name="project_web_annotations_change_hint">Describe the change</string>
+    <string name="project_web_annotations_limit">At most eight annotations per page.</string>
+    <string name="project_web_annotations_remove">Remove</string>
+    <string name="project_web_annotations_static_open">Annotate static HTML</string>
+    <string name="project_web_annotations_static_exit">Back to web page</string>
+    <string name="project_web_annotations_static_failed">Static HTML is unavailable. Sign-in pages, redirects, or large pages may not load.</string>
+    <string name="project_web_include_screenshot">Attach a screenshot of this area</string>
+    <string name="project_web_screenshot_unavailable">Screenshot unavailable; you can still add a text annotation.</string>
+</resources>

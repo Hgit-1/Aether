@@ -1,0 +1,22 @@
+<resources>
+    <string name="project_web_annotations_ask">提问</string>
+    <string name="project_web_annotations_change">请求修改</string>
+    <string name="project_web_annotations_heading">网页元素批注</string>
+    <string name="project_web_annotations_loading">等页面加载完成后再点选。</string>
+    <string name="project_web_annotations_unavailable">这个网页或系统 WebView 不支持点选元素。</string>
+    <string name="project_web_annotations_no_target">这里没有可选元素，试试点页面的其他位置。</string>
+    <string name="project_web_annotations_select">点选网页元素</string>
+    <string name="project_web_annotations_exit">退出点选</string>
+    <string name="project_web_annotations_count">%1$d 条已保存批注</string>
+    <string name="project_web_annotations_to_draft">加入聊天草稿</string>
+    <string name="project_web_annotations_save">保存批注</string>
+    <string name="project_web_annotations_ask_hint">想问这个元素什么？</string>
+    <string name="project_web_annotations_change_hint">描述这些改动</string>
+    <string name="project_web_annotations_limit">每页最多保留 8 条批注。</string>
+    <string name="project_web_annotations_remove">移除</string>
+    <string name="project_web_annotations_static_open">批注静态网页</string>
+    <string name="project_web_annotations_static_exit">返回浏览器</string>
+    <string name="project_web_annotations_static_failed">无法取得静态网页。登录页、重定向或体积过大的页面可能不能加载。</string>
+    <string name="project_web_include_screenshot">附上点选附近的截图</string>
+    <string name="project_web_screenshot_unavailable">未能截取这一区域，仍可添加文字批注。</string>
+</resources>

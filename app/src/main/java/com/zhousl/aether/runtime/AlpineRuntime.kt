@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.os.Build
+import com.zhousl.aether.data.requireAndroidProjectRoot
 import com.zhousl.aether.data.AetherDiagnosticLogger
 import com.zhousl.aether.data.AlpineEnvironmentVariable
 import com.zhousl.aether.data.LocalRuntimeId
@@ -221,11 +222,16 @@ class AlpineRuntime(
         )
     }
 
-    suspend fun createTerminalLaunchSpec(): AlpineTerminalLaunchSpec = withContext(Dispatchers.IO) {
+    suspend fun createTerminalLaunchSpec(guestDirectory: String? = null): AlpineTerminalLaunchSpec = withContext(Dispatchers.IO) {
         requireReady()
         ensureWorkspace()
         ensureGuestNetworkConfig()
-        val command = buildAlpineInteractiveCommand()
+        val cwd = when (guestDirectory) {
+            null -> homeDirectory
+            workspaceRoot -> workspaceRoot
+            else -> requireAndroidProjectRoot(guestDirectory)
+        }
+        val command = buildAlpineInteractiveCommand(cwd)
         AlpineTerminalLaunchSpec(
             executable = command.first(),
             arguments = command.toTypedArray(),
@@ -233,6 +239,7 @@ class AlpineRuntime(
                 .map { (key, value) -> "$key=$value" }
                 .toTypedArray(),
             workingDirectory = runtimeRoot.absolutePath,
+            guestWorkingDirectory = cwd,
         )
     }
 
@@ -761,7 +768,7 @@ class AlpineRuntime(
         }
     }
 
-    private fun buildAlpineInteractiveCommand(): List<String> =
+    private fun buildAlpineInteractiveCommand(workingDirectory: String = homeDirectory): List<String> =
         listOf(
             AlpineHostLinker,
             prootFile.absolutePath,
@@ -779,7 +786,7 @@ class AlpineRuntime(
             "-b",
             "/sys",
             "-w",
-            homeDirectory,
+            workingDirectory,
             "/bin/sh",
             "-i",
         )
@@ -1671,6 +1678,8 @@ data class AlpineTerminalLaunchSpec(
     val arguments: Array<String>,
     val environment: Array<String>,
     val workingDirectory: String,
+    val guestWorkingDirectory: String = "",
+    val remoteTerminal: com.termux.terminal.TerminalSession.RemoteTransport? = null,
 )
 
 enum class AlpineSetupActivity {

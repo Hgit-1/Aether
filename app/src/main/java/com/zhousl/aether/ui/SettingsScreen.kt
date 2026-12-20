@@ -260,6 +260,7 @@ private enum class SettingsPage {
     RuntimeDefaults,
     AgentMode,
     Statistics,
+    ProviderQuota,
     VirtualDisplayAuthorization,
     Developer,
     About,
@@ -282,6 +283,7 @@ private fun SettingsPage.depth(): Int = when (this) {
     SettingsPage.RuntimeDefaults,
     SettingsPage.AgentMode,
     SettingsPage.Statistics,
+    SettingsPage.ProviderQuota,
     SettingsPage.Developer,
     SettingsPage.About -> 1
     SettingsPage.DefaultModels,
@@ -552,6 +554,7 @@ fun SettingsScreen(
     onSetDeveloperTermuxReadyOverride: (Boolean) -> Unit,
     onDownloadAndInstallUpdate: () -> Unit,
     onBack: () -> Unit,
+    currentChatModelKey: String = defaultChatModelKey,
 ) {
     val context = LocalContext.current
     // Mutable field values - survive recomposition & config changes
@@ -1289,6 +1292,16 @@ fun SettingsScreen(
                 },
             )
 
+            SettingsPage.ProviderQuota -> SubPageScaffold(
+                title = stringResource(R.string.provider_quota_title),
+                onBack = { currentPage = SettingsPage.Hub.name },
+            ) {
+                ProviderQuotaContent(
+                    configs = providerConfigs,
+                    currentConfigId = enabledModelOptions.firstOrNull { it.key == currentChatModelKey }?.providerConfigId,
+                )
+            }
+
             SettingsPage.Statistics -> StatisticsSettingsPage(
                 title = stringResource(R.string.settings_statistics),
                 usageStatisticsSnapshots = usageStatisticsSnapshots,
@@ -1522,6 +1535,7 @@ private fun SettingsHub(
                     enabled = termuxReady || alpineReady,
                     onClick = { onNavigate(SettingsPage.AgentMode) },
                 )
+
             }
 
             Spacer(Modifier.height(16.dp))
@@ -1532,6 +1546,13 @@ private fun SettingsHub(
                     title = stringResource(R.string.settings_statistics),
                     subtitle = statisticsSummary.ifBlank { stringResource(R.string.settings_statistics_empty) },
                     onClick = { onNavigate(SettingsPage.Statistics) },
+                )
+                CardDivider()
+                SettingsNavRow(
+                    icon = LucideIcons.ChartNoAxesColumn,
+                    title = stringResource(R.string.provider_quota_title),
+                    subtitle = stringResource(R.string.provider_quota_subtitle),
+                    onClick = { onNavigate(SettingsPage.ProviderQuota) },
                 )
             }
 

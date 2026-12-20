@@ -1,0 +1,5 @@
+<resources>
+    <string name="project_media_error">无法预览此媒体，文件格式、编码或大小可能不受支持。</string>
+    <string name="project_media_play">播放</string>
+    <string name="project_media_pause">暂停</string>
+</resources>

@@ -10,6 +10,7 @@ data class AetherAgentTurnResult(
     val runtime: String = "",
     val cwd: String = "",
     val piEntryIds: List<String> = emptyList(),
+    val isLocalRecovery: Boolean = false,
 )
 
 data class AgentToolEvent(

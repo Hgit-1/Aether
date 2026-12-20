@@ -1,0 +1,8 @@
+<resources>
+    <string name="project_web_native_js_off">JS off</string>
+    <string name="project_web_native_js_on">JS on</string>
+    <string name="project_web_native_js_enable">Enable JavaScript</string>
+    <string name="project_web_native_js_confirm">Enable scripts for this site?</string>
+    <string name="project_web_native_js_info">Dynamic pages may need JavaScript. Enable only for a website you trust. The browser remains separate from Aether data. Live element picking is disabled while scripts run.</string>
+    <string name="project_web_native_fullscreen">Open in full-screen browser</string>
+</resources>

@@ -1,0 +1,32 @@
+<resources>
+ <string name="provider_quota_title">Account limits &amp; balance</string>
+ <string name="provider_quota_subtitle">Subscription windows and manually tracked balances</string>
+ <string name="provider_quota_account_hint">Configured provider account</string>
+ <string name="provider_quota_current">Current chat</string>
+ <string name="provider_quota_no_accounts">No enabled provider accounts.</string>
+ <string name="provider_quota_subscription">Subscription limits</string>
+ <string name="provider_quota_unsupported">This account has no supported official quota connection. An unknown limit is not an empty balance.</string>
+ <string name="provider_quota_refresh">Refresh</string>
+ <string name="provider_quota_loading">Checking…</string>
+ <string name="provider_quota_5h">5h</string>
+ <string name="provider_quota_1w">1w</string>
+ <string name="provider_quota_1mo">1mo</string>
+ <string name="provider_quota_unknown">Unknown</string>
+ <string name="provider_quota_remaining">%1$d%% left</string>
+ <string name="provider_quota_reset_at">Resets %1$s</string>
+ <string name="provider_quota_updated_at">Provider checked %1$s</string>
+ <string name="provider_quota_error_auth">OpenCode Go did not accept this API key.</string>
+ <string name="provider_quota_error_plan">OpenCode Go did not grant quota access for this account.</string>
+ <string name="provider_quota_error_generic">Could not check OpenCode Go quota. Earlier values, if shown, are not refreshed.</string>
+ <string name="provider_quota_manual_title">Manual remaining balance</string>
+ <string name="provider_quota_manual_hint">Saved on this device per account. Not read from the provider or deducted automatically.</string>
+ <string name="provider_quota_amount">Amount remaining</string>
+ <string name="provider_quota_currency">Currency code (e.g. USD)</string>
+ <string name="provider_quota_save">Save</string>
+ <string name="provider_quota_clear">Clear</string>
+ <string name="provider_quota_historical">Last read: %1$d%% left</string>
+ <string name="provider_quota_reset_passed">Previous window reset %1$s</string>
+ <string name="provider_quota_cache_error">Quota was checked, but this device could not save a copy.</string>
+ <string name="provider_quota_pending_short">Pending</string>
+ <string name="provider_quota_checked_short">Checked %1$s</string>
+</resources>

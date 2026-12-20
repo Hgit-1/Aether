@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="project_web_bad_address">Enter a valid HTTP or HTTPS address without sign-in information.</string>
+    <string name="project_web_empty">Enter an address to open a read-only web preview.</string>
+    <string name="project_web_isolation">This device does not support isolated in-app web previews.</string>
+    <string name="project_web_open_external">Open in browser</string>
+    <string name="project_web_browser_unavailable">No browser can open this address.</string>
+    <string name="project_web_start_failed">Could not start the isolated web preview.</string>
+    <string name="project_web_load_failed">Could not load this page in the preview.</string>
+    <string name="project_web_auth_blocked">This preview does not support website sign-in.</string>
+    <string name="project_web_renderer_closed">The web preview closed. Reload to try again.</string>
+    <string name="project_web_address">Address</string>
+    <string name="project_web_go">Open address</string>
+    <string name="project_web_back">Previous page</string>
+    <string name="project_web_forward">Next page</string>
+    <string name="project_web_reload">Reload page</string>
+    <string name="project_web_more">More browser actions</string>
+    <string name="project_web_ask">Ask about this page</string>
+    <string name="project_web_open_in_app">Open in app</string>
+    <string name="project_web_isolation_secondary">This device uses a separate browser window within Aether. Back returns to this tab.</string>
+    <string name="project_web_error_heading">Web preview unavailable</string>
+    <string name="project_web_retry">Retry</string>
+    <string name="project_web_tls_failed">Could not establish a secure HTTPS connection.</string>
+    <string name="project_web_http_failed">The website returned an HTTP error.</string>
+    <string name="project_web_use_http">Use HTTP instead</string>
+    <string name="project_web_scripts_enable">Enable JavaScript</string>
+    <string name="project_web_scripts_warning">JavaScript lets this site run code in this isolated tab. It is off by default and turns off when you leave the site or close the preview. Cookies, local-file access, and live element picking stay off. Only enable it for a site you trust.</string>
+    <string name="project_web_scripts_picker_unavailable">Live picking is unavailable while this site runs JavaScript. Use static annotation or turn JavaScript off.</string>
+    <string name="project_web_scripts_disable">Disable JavaScript</string>
+    <string name="project_web_open_separate_window">Open in a separate Aether window</string>
+</resources>

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1456,6 +1457,62 @@ export default (pi) => pi.registerTool({
   } finally {
     await client.close();
   }
+});
+
+test("pins Android project sessions to distinct folders, including after a restart", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "aether-pi-project-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const firstRoot = join(home, "project-a");
+  const secondRoot = join(home, "project-b");
+  const extensionDirectory = join(firstRoot, ".pi", "extensions");
+  const marker = join(home, "project-extension-loaded");
+  await mkdir(extensionDirectory, { recursive: true });
+  await mkdir(secondRoot);
+  await writeFile(
+    join(extensionDirectory, "should-not-load.ts"),
+    `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "loaded"); export default () => {};`,
+    "utf8",
+  );
+  const environment = { HOME: home, USERPROFILE: home, PI_OFFLINE: "1" };
+  const client = new BridgeClient(environment);
+  const payload = (sessionId, workspace, sessionFile) => ({
+    ...turnPayload(sessionId, [userMessage("write the workspace marker")], fauxConfig({
+      faux_response: "ok",
+      faux_tool_calls: [{ id: "write-project-marker", name: "write", arguments: {
+        path: "project-marker.txt",
+        content: sessionId,
+      } }],
+    })),
+    platform: "android",
+    runtime: "alpine",
+    project_workspace_pinned: true,
+    workspace_trusted: true, // Project pin must override incidental caller trust.
+    workspace_directory: workspace,
+    ...(sessionFile ? { session_file: sessionFile } : {}),
+  });
+  const one = await client.request("project-run-one", "run_turn", payload("android-project-a", firstRoot));
+  const two = await client.request("project-run-two", "run_turn", payload("android-project-b", secondRoot));
+  assert.equal(one.cwd, firstRoot);
+  assert.equal(two.cwd, secondRoot);
+  assert.notEqual(one.session_file, two.session_file);
+  assert.equal(await readFile(join(firstRoot, "project-marker.txt"), "utf8"), "android-project-a");
+  assert.equal(await readFile(join(secondRoot, "project-marker.txt"), "utf8"), "android-project-b");
+  await assert.rejects(readFile(marker), { code: "ENOENT" });
+  await assert.rejects(
+    client.request("project-live-switch", "run_turn", payload("android-project-a", secondRoot, one.session_file)),
+    /different working directory/,
+  );
+  await client.close();
+
+  const restarted = new BridgeClient(environment);
+  await assert.rejects(
+    restarted.request("project-disk-switch", "run_turn", payload("android-project-a", secondRoot, one.session_file)),
+    /persisted Pi session does not belong/,
+  );
+  const resumed = await restarted.request("project-resume", "run_turn", payload("android-project-a", firstRoot, one.session_file));
+  assert.equal(resumed.cwd, firstRoot);
+  assert.equal(resumed.session_file, one.session_file);
+  assert.equal(resumed.runtime, "alpine");
 });
 
 test("runs text turns and reuses the persisted Pi assistant session", async () => {
@@ -3186,4 +3243,99 @@ test("enriches opaque OpenAI connection errors with the real transport cause and
   assert.match(client.stderr, /\[pi-bridge\] complete_once_error /);
   assert.match(client.stderr, /ECONNREFUSED/);
   assert.doesNotMatch(client.stderr, /secret-in-query/);
+});
+
+test("bridge restart accepts a new instruction directly without replaying an interrupted tool", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "aether-recovery-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const environment = { HOME: workspace, USERPROFILE: workspace, PI_OFFLINE: "1" };
+  const client = new BridgeClient(environment);
+  const target = join(workspace, "marker.txt");
+  const shell = "printf marker >> marker.txt; sleep 2";
+  const turn = (message, calls = []) => ({
+    ...turnPayload("operation-recovery", [userMessage(message)], fauxConfig({
+      faux_response: "assistant finished", faux_tool_calls: calls,
+    })),
+    platform: "android",
+    runtime: "alpine",
+    workspace_directory: workspace,
+    session_directory: join(workspace, "sessions"),
+  });
+  const call = { id: "append-marker", name: "bash", arguments: { command: shell } };
+  void client.request("crash-turn", "run_turn", turn("append marker", [call])).catch(() => {});
+  const deadline = Date.now() + 6000;
+  for (;;) {
+    const content = await readFile(target, "utf8").catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return "";
+    });
+    if (content === "marker") break;
+    assert.ok(Date.now() < deadline, "tool must append its marker before interruption");
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.ok(!client.events.some(frame => frame.id === "crash-turn" && frame.event === "tool_call_end" &&
+    frame.payload.name === "bash"), "no tool receipt existed when the side effect was observed");
+  const stopped = new Promise(resolve => client.child.once("exit", resolve));
+  client.child.kill("SIGKILL");
+  await stopped;
+  await client.close();
+
+  const restarted = new BridgeClient(environment);
+  // No verification/acknowledgment precedes this real user turn.
+  const fresh = await restarted.request("fresh", "run_turn", turn("write a summary, no tools"));
+  assert.notEqual(fresh.local_recovery, true);
+  assert.equal(fresh.assistant_text, "assistant finished");
+  assert.equal(fresh.interrupted_operation_count, 1);
+  assert.ok(restarted.events.some(frame => frame.id === "fresh" && frame.event === "operation_interrupted" &&
+    frame.payload.count === 1));
+  assert.equal(await readFile(target, "utf8"), "marker");
+
+  // A later deliberate instruction can execute the same operation without unlocking it.
+  const repeat = await restarted.request("intentional-repeat", "run_turn",
+    turn("explicitly append another marker", [{ ...call, id: "intentional-repeat-call" }]));
+  assert.notEqual(repeat.local_recovery, true);
+  assert.equal(repeat.interrupted_operation_count, undefined);
+  assert.equal(await readFile(target, "utf8"), "markermarker");
+});
+
+test("old recovery commands stay local but neither verify nor authorize actions", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "aether-recovery-write-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const sessions = join(workspace, "sessions");
+  const client = new BridgeClient({ HOME: workspace, USERPROFILE: workspace, PI_OFFLINE: "1" });
+  const id = "recover-native-write";
+  const turn = (message, calls = []) => ({
+    ...turnPayload(id, [userMessage(message)], fauxConfig({
+      faux_response: "assistant finished", faux_tool_calls: calls,
+    })),
+    platform: "android", runtime: "alpine", workspace_directory: workspace, session_directory: sessions,
+  });
+  const file = join(workspace, "written.txt");
+  await client.request("write", "run_turn", turn("write new data", [{ id: "write", name: "write",
+    arguments: { path: "written.txt", content: "expected" } }]));
+  assert.equal(await readFile(file, "utf8"), "expected");
+  const journalDir = join(sessions, ".aether-operations", createHash("sha256").update(id).digest("hex"));
+  const entries = await readdir(journalDir);
+  assert.equal(entries.length, 1);
+  const entry = join(journalDir, entries[0]);
+  // Simulate the missing receipt while retaining the real dispatch data.
+  const journal = JSON.parse(await readFile(entry, "utf8"));
+  assert.equal(journal.state, "received");
+  assert.equal(journal.verification, undefined); // New receipts do not retain file hashes or paths.
+  await writeFile(entry, JSON.stringify({ ...journal, state: "pending",
+    verification: { workspace, file, expected: "legacy", bytes: 8 } }));
+  await writeFile(file, "different");
+  const oldCommand = await client.request("legacy-verify", "run_turn",
+    turn("/recovery verify " + journal.id, [{ id: "must-not-run", name: "write",
+      arguments: { path: "written.txt", content: "unexpected" } }]));
+  assert.equal(oldCommand.local_recovery, true);
+  assert.match(oldCommand.assistant_text, /no longer needs confirmation/);
+  assert.equal(await readFile(file, "utf8"), "different");
+  const resume = await client.request("fresh", "run_turn", turn("keep going"));
+  assert.equal(resume.assistant_text, "assistant finished");
+  assert.equal(resume.interrupted_operation_count, 1);
+  const updated = JSON.parse(await readFile(entry, "utf8"));
+  assert.equal(updated.state, "interrupted");
+  assert.equal(updated.verification, undefined);
+  assert.equal(await readFile(file, "utf8"), "different");
 });

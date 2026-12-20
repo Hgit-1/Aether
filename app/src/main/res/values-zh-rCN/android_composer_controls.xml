@@ -1,0 +1,10 @@
+<resources>
+    <string name="chat_voice_unavailable">此设备没有可用的系统语音输入</string>
+    <string name="chat_quota_five_hours">5 小时额度：剩余 %1$d%%</string>
+    <string name="chat_quota_pace_summary">消耗速度：%1$s</string>
+    <string name="chat_quota_pace_normal">合理</string>
+    <string name="chat_quota_pace_fast">较快</string>
+    <string name="chat_quota_pace_too_fast">过快</string>
+    <string name="chat_quota_pace_exhausted">额度已用尽</string>
+    <string name="chat_quota_close">关闭额度详情</string>
+</resources>

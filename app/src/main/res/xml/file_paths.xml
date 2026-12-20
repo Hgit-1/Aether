@@ -6,4 +6,9 @@
     <cache-path
         name="app_updates"
         path="updates/" />
+    <cache-path
+        name="workspace_share_snapshot"
+        path="workspace-shares/" />
+    <cache-path name="composer_camera" path="composer-camera/" />
+    <cache-path name="web_selection" path="web-selection/" />
 </paths>

@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="project_header_new_here">New chat in this workspace</string>
+    <string name="project_header_new_unbound">New chat without a workspace</string>
+    <string name="project_header_draft_blocked">Finish importing attachments or reopen a saved draft before starting another chat.</string>
+</resources>

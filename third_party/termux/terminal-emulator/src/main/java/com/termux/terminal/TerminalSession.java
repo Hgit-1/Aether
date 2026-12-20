@@ -30,6 +30,13 @@ import java.util.UUID;
  */
 public final class TerminalSession extends TerminalOutput {
 
+    /** PTY hosted by a separately authorized local runtime; bytes use the same terminal emulator. */
+    public interface RemoteTransport extends java.io.Closeable {
+        InputStream input() throws IOException;
+        void send(byte[] bytes, int offset, int count) throws IOException;
+        void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels);
+    }
+
     private static final int MSG_NEW_INPUT = 1;
     private static final int MSG_PROCESS_EXITED = 4;
 
@@ -75,6 +82,8 @@ public final class TerminalSession extends TerminalOutput {
     private final String[] mArgs;
     private final String[] mEnv;
     private final Integer mTranscriptRows;
+    private final RemoteTransport mRemote;
+    private volatile boolean mRemoteClosed;
 
 
     private static final String LOG_TAG = "TerminalSession";
@@ -86,6 +95,17 @@ public final class TerminalSession extends TerminalOutput {
         this.mEnv = env;
         this.mTranscriptRows = transcriptRows;
         this.mClient = client;
+        this.mRemote = null;
+    }
+
+    public TerminalSession(RemoteTransport remote, Integer transcriptRows, TerminalSessionClient client) {
+        this.mShellPath = null;
+        this.mCwd = null;
+        this.mArgs = null;
+        this.mEnv = null;
+        this.mTranscriptRows = transcriptRows;
+        this.mClient = client;
+        this.mRemote = remote;
     }
 
     /**
@@ -104,7 +124,8 @@ public final class TerminalSession extends TerminalOutput {
         if (mEmulator == null) {
             initializeEmulator(columns, rows, cellWidthPixels, cellHeightPixels);
         } else {
-            JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+            if (mRemote == null) JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+            else if (!mRemoteClosed) mRemote.resize(columns, rows, cellWidthPixels, cellHeightPixels);
             mEmulator.resize(columns, rows, cellWidthPixels, cellHeightPixels);
         }
     }
@@ -122,6 +143,11 @@ public final class TerminalSession extends TerminalOutput {
      */
     public void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         mEmulator = new TerminalEmulator(this, columns, rows, cellWidthPixels, cellHeightPixels, mTranscriptRows, mClient);
+
+        if (mRemote != null) {
+            initializeRemote(columns, rows, cellWidthPixels, cellHeightPixels);
+            return;
+        }
 
         int[] processId = new int[1];
         mTerminalFileDescriptor = JNI.createSubprocess(mShellPath, mCwd, mArgs, mEnv, processId, rows, columns, cellWidthPixels, cellHeightPixels);
@@ -173,10 +199,47 @@ public final class TerminalSession extends TerminalOutput {
 
     }
 
+    private void initializeRemote(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        if (mRemoteClosed) return;
+        mRemote.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+        new Thread(() -> {
+            try (InputStream input = mRemote.input()) {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (!mProcessToTerminalIOQueue.write(buffer, 0, count)) return;
+                    mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
+                }
+            } catch (IOException ignored) {
+                // A closed local transport ends the remote terminal.
+            } finally {
+                mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_PROCESS_EXITED, 0));
+            }
+        }, "TermSessionRemoteReader").start();
+
+        new Thread(() -> {
+            try {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = mTerminalToProcessIOQueue.read(buffer, true)) != -1) {
+                    mRemote.send(buffer, 0, count);
+                }
+            } catch (IOException ignored) {
+                closeRemoteTransport();
+            }
+        }, "TermSessionRemoteWriter").start();
+    }
+
+    private void closeRemoteTransport() {
+        mRemoteClosed = true;
+        mTerminalToProcessIOQueue.close();
+        try { mRemote.close(); } catch (IOException ignored) { }
+    }
+
     /** Write data to the shell process. */
     @Override
     public void write(byte[] data, int offset, int count) {
-        if (mShellPid > 0) mTerminalToProcessIOQueue.write(data, offset, count);
+        if (mRemote != null ? !mRemoteClosed && mEmulator != null : mShellPid > 0) mTerminalToProcessIOQueue.write(data, offset, count);
     }
 
     /** Write the Unicode code point to the terminal encoded in UTF-8. */
@@ -233,7 +296,9 @@ public final class TerminalSession extends TerminalOutput {
 
     /** Finish this terminal session by sending SIGKILL to the shell. */
     public void finishIfRunning() {
-        if (isRunning()) {
+        if (mRemote != null) {
+            closeRemoteTransport();
+        } else if (mShellPid > 0) {
             try {
                 Os.kill(mShellPid, OsConstants.SIGKILL);
             } catch (ErrnoException e) {
@@ -252,7 +317,8 @@ public final class TerminalSession extends TerminalOutput {
         // Stop the reader and writer threads, and close the I/O streams
         mTerminalToProcessIOQueue.close();
         mProcessToTerminalIOQueue.close();
-        JNI.close(mTerminalFileDescriptor);
+        if (mRemote == null) JNI.close(mTerminalFileDescriptor);
+        else closeRemoteTransport();
     }
 
     @Override
@@ -261,7 +327,7 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     public synchronized boolean isRunning() {
-        return mShellPid != -1;
+        return mRemote == null ? mShellPid != -1 : !mRemoteClosed;
     }
 
     /** Only valid if not {@link #isRunning()}. */

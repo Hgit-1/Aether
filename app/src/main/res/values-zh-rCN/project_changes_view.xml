@@ -1,0 +1,15 @@
+<resources>
+    <string name="project_changes_title">变更</string>
+    <string name="project_changes_files">已更改的文件（%1$d）</string>
+    <string name="project_changes_filter">筛选文件…</string>
+    <string name="project_changes_use_unified">统一视图</string>
+    <string name="project_changes_use_split">并排视图</string>
+    <string name="project_changes_before">修改前</string>
+    <string name="project_changes_after">修改后</string>
+    <string name="project_changes_empty">工作区没有可显示的变更。</string>
+    <string name="project_changes_no_matches">没有匹配的文件。</string>
+    <string name="project_changes_no_hunk">此文件没有可显示的文本差异。</string>
+    <string name="project_changes_untracked">此文件尚未被跟踪。可从「文件」页打开查看。</string>
+    <string name="project_changes_limited">预览已截断，行数仅统计当前显示的差异。</string>
+    <string name="project_changes_previous_path">原路径：%1$s</string>
+</resources>

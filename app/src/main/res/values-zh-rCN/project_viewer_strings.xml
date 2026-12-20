@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="project_viewer_tab_files">文件</string>
+    <string name="project_viewer_tab_diff">改动</string>
+    <string name="project_viewer_tab_web">网页</string>
+    <string name="project_viewer_back">返回会话</string>
+    <string name="project_viewer_refresh">刷新</string>
+    <string name="project_viewer_preview_html">预览 HTML</string>
+    <string name="project_viewer_empty_directory">此文件夹为空。</string>
+    <string name="project_viewer_entry_limit">最多显示 %1$d 项。</string>
+    <string name="project_viewer_empty_diff">工作区中没有改动。</string>
+    <string name="project_viewer_static_notice">静态预览 · 不运行脚本、不加载本地资源或网络资源</string>
+    <string name="project_viewer_html_limit">HTML 文件过大，无法预览。</string>
+    <string name="project_viewer_up">上一级</string>
+    <string name="project_viewer_load_error">无法加载当前页面。</string>
+    <string name="project_viewer_truncated">预览内容已截断。</string>
+    <string name="project_viewer_html_crash">预览已关闭，可点刷新重试。</string>
+    <string name="project_viewer_address">网址</string>
+    <string name="project_viewer_go">打开</string>
+    <string name="project_viewer_address_error">请输入不含凭据的 HTTP 或 HTTPS 网址。</string>
+    <string name="project_viewer_web_hint">输入网址即可查看网页预览。</string>
+    <string name="project_viewer_web_isolation">这台设备不支持隔离的应用内网页预览。</string>
+    <string name="project_viewer_no_browser">未找到能打开此网址的浏览器。</string>
+    <string name="project_viewer_open_browser">在浏览器中打开</string>
+    <string name="project_viewer_web_crash">网页预览已关闭，可点「打开」重试。</string>
+    <string name="project_viewer_web_start_error">无法启动隔离的网页预览。</string>
+    <string name="project_viewer_no_folder">选择文件夹后即可浏览工作区文件。</string>
+    <string name="project_viewer_no_documents">此会话暂时没有文档。</string>
+    <string name="project_viewer_chat_documents">会话文档</string>
+    <string name="project_viewer_raw_file">源码</string>
+    <string name="project_viewer_diff_no_folder">选择 Git 仓库文件夹后即可查看改动。</string>
+    <string name="project_viewer_git_no_folder">选择 Git 仓库文件夹后即可查看分支和提交。</string>
+    <string name="project_viewer_web_back">上一网页</string>
+    <string name="project_viewer_web_forward">下一网页</string>
+    <string name="project_viewer_web_reload">重新加载网页</string>
+</resources>

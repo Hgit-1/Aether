@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="project_git_tab">Git</string>
+    <string name="project_git_folder">请选择普通 Git 仓库的根目录，此处暂不支持链接工作树。</string>
+    <string name="project_git_missing">Alpine 中尚未安装 Git。</string>
+    <string name="project_git_partial">离线 Git 预览暂不支持此部分克隆。</string>
+    <string name="project_git_commit_missing">找不到该 Git 提交。</string>
+    <string name="project_git_error">无法读取 Git 历史或差异。</string>
+    <string name="project_git_all_commits">提交图</string>
+    <string name="project_git_empty_diff">此次提交没有差异。</string>
+    <string name="project_git_diff_limited">差异预览已截断。</string>
+    <string name="project_git_current">当前分支：%1$s</string>
+    <string name="project_git_detached">已分离 HEAD</string>
+    <string name="project_git_refresh">刷新</string>
+    <string name="project_git_empty">还没有提交记录。</string>
+    <string name="project_git_history_limited">显示本地分支与 HEAD 的最近 80 条提交。</string>
+</resources>

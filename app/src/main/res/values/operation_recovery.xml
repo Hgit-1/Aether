@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="operation_recovery_interrupted">An earlier tool operation was interrupted. Its result is unknown. It was not replayed.</string>
+    <string name="operation_resume_paused">Task paused.</string>
+    <string name="operation_resume_task_not_finished">This task did not finish.</string>
+    <string name="operation_resume_instruction">Continue the previous unfinished task from its current state. Use the existing conversation and results. Do not restart the original request or repeat operations whose effects are already present.</string>
+</resources>

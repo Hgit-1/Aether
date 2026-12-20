@@ -67,8 +67,10 @@ internal fun parseMarkdownImage(text: String): MarkdownImageSpec? {
 }
 
 internal fun parseMarkdownImageSequence(text: String): List<MarkdownImageSpec>? {
-    val images = mutableListOf<MarkdownImageSpec>()
     var index = 0
+    while (index < text.length && text[index].isWhitespace()) index++
+    if (!text.startsWith("![", index) && !text.startsWith("[![", index)) return null
+    val images = mutableListOf<MarkdownImageSpec>()
 
     while (index < text.length) {
         while (index < text.length && text[index].isWhitespace()) index++

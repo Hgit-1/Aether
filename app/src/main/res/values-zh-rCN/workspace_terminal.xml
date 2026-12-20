@@ -1,0 +1,12 @@
+<resources>
+    <string name="workspace_terminal_launch_failed">无法启动 Alpine 终端。</string>
+    <string name="workspace_terminal_exited">终端进程已退出。</string>
+    <string name="workspace_terminal_interrupted">上次终端会话已中断，旧进程不会恢复。</string>
+    <string name="workspace_terminal_restart">启动新终端</string>
+    <string name="workspace_terminal_close">关闭终端</string>
+    <string name="workspace_terminal_capacity">已达到终端上限。请先关闭另一个终端标签页。</string>
+    <string name="workspace_terminal_cwd">启动目录：%1$s</string>
+    <string name="workspace_termux_missing_python">内联 Termux 需要 Python。请在 Termux 运行 pkg install python，然后回到这里重试。</string>
+    <string name="workspace_termux_setup">Termux 未启动终端。请检查 Android 的运行命令权限，以及 Termux 的 allow-external-apps 设置。</string>
+    <string name="workspace_termux_timeout">Termux 未连接到内联终端。请检查 Termux 设置后重试。</string>
+</resources>

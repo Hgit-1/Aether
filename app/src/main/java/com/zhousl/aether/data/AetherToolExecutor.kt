@@ -131,8 +131,12 @@ class AetherToolExecutor(
         fun hostToolDefinitions(
             selfManagementTool: AetherSelfManagementTool? = null,
             agentModeEnabled: Boolean = false,
+            allowRuntimeSwitch: Boolean = true,
         ): JSONArray = JSONArray().apply {
             selfManagementTool?.toolDefinitions()?.forEach { definition ->
+                if (!allowRuntimeSwitch && definition.optJSONObject("function")?.optString("name") == "aether_runtime_manage") {
+                    return@forEach
+                }
                 put(
                     flattenOpenAiToolDefinition(
                         definition = definition,

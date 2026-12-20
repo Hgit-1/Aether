@@ -129,6 +129,7 @@ class ChatRepository(
     private val database: ChatHistoryDatabase = AndroidChatHistoryDatabaseFactory.getInstance(context),
 ) : ChatStatePersistence {
     private val chatHistoryDao: ChatHistoryDao = database.chatHistoryDao()
+    internal val androidProjectChatBindings = AndroidProjectChatBindings(context)
     private val restoredMessageCache = mutableMapOf<ChatMessageCacheKey, LoadedChatMessage>()
     private val restoredMessageCacheMutex = Mutex()
     private val showcaseInitializationMutex = Mutex()

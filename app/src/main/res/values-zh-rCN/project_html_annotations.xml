@@ -1,0 +1,30 @@
+<resources>
+    <string name="html_ann_inert">安全结构预览 · 不运行脚本或网页 CSS 布局</string>
+    <string name="html_ann_done">完成</string>
+    <string name="html_ann_pick">批注</string>
+    <string name="html_ann_loading">正在读取 HTML 结构…</string>
+    <string name="html_ann_empty">没有可批注的 HTML 元素。</string>
+    <string name="html_ann_hint">点选想批注的元素。</string>
+    <string name="html_ann_truncated">文档较大，仅显示前面的可批注元素。</string>
+    <string name="html_ann_queue">%1$d 条待发送</string>
+    <string name="html_ann_send">加入聊天草稿</string>
+    <string name="html_ann_ask">提问</string>
+    <string name="html_ann_edit">请求修改</string>
+    <string name="html_ann_question">想问这个元素什么？</string>
+    <string name="html_ann_changes">描述改动</string>
+    <string name="html_ann_editor">元素批注</string>
+    <string name="html_ann_save">保存至队列</string>
+    <string name="html_ann_cancel">取消</string>
+    <string name="html_ann_review">待发送批注</string>
+    <string name="html_ann_remove">移除</string>
+    <string name="html_ann_fg">文字颜色</string>
+    <string name="html_ann_bg">背景</string>
+    <string name="html_ann_font_size">字号 · %1$d</string>
+    <string name="html_ann_weight">字重</string>
+    <string name="html_ann_normal">常规</string>
+    <string name="html_ann_medium">半粗</string>
+    <string name="html_ann_bold">粗体</string>
+    <string name="html_ann_opacity">不透明度 · %1$d%%</string>
+    <string name="html_ann_style_only">只在这里试样式，不会写入项目文件。</string>
+    <string name="html_ann_clear">重置样式</string>
+</resources>

@@ -16,6 +16,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -85,14 +88,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -102,6 +108,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -111,11 +118,14 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhousl.aether.AetherApplication
+import com.zhousl.aether.data.isAndroidProjectChat
 import com.zhousl.aether.data.AetherPrivacyPolicyUrl
+import com.zhousl.aether.data.createAetherProjectFolder
 import com.zhousl.aether.data.AetherGitHubUrl
 import com.zhousl.aether.data.AetherWebsiteUrl
 import com.zhousl.aether.data.AgentModeAuthorizationMethod
@@ -165,6 +175,7 @@ private data class SuggestionAction(
 private sealed interface PendingSaveTarget {
     data class Attachment(val attachment: ChatAttachment) : PendingSaveTarget
     data class WorkspaceFile(val rawLink: String) : PendingSaveTarget
+    data class GeneratedFile(val target: WorkspaceDocumentTarget) : PendingSaveTarget
 }
 
 private const val ScreenTransitionDuration = 320
@@ -581,6 +592,81 @@ private fun AetherAppContent(
     val appRuntime = remember(context) {
         (context.applicationContext as AetherApplication).runtime
     }
+    val projectRegistry = remember(appRuntime) { AndroidProjectRegistry(context.applicationContext) }
+    val alpineRoot = appRuntime.alpineRuntime.workspaceRoot
+    val workspaceFolders = remember(appRuntime, alpineRoot) { AlpineProjectFiles(appRuntime.alpineRuntime, alpineRoot) }
+    val projectSession by produceState<Pair<String, String?>?>(null, viewModel, uiState.currentSessionId) {
+        val sessionId = uiState.currentSessionId
+        value = sessionId to viewModel.projectRootForChat(sessionId)
+    }
+    val drawerSessionIds = remember(uiState.sessions) { uiState.sessions.map { it.id } }
+    val projectRootsByChat by produceState<Map<String, String>>(emptyMap(), viewModel, drawerSessionIds) {
+        value = viewModel.projectRootsForChats(drawerSessionIds)
+    }
+    val activeDrawerProjects = remember(projectRootsByChat, projectRegistry.roots) {
+        val chatIdsByRoot = projectRootsByChat.entries.groupBy({ it.value }, { it.key })
+        (projectRegistry.roots + chatIdsByRoot.keys).distinct().sorted().map { root ->
+            SharedDrawerProject(root, root.substringAfterLast('/'), chatIdsByRoot[root].orEmpty().toSet())
+        }
+    }
+    val currentProject = projectSession?.takeIf { it.first == uiState.currentSessionId }?.second
+    var openingHeaderProjectChat by remember { mutableStateOf(false) }
+    fun headerDraftBlocked() {
+        Toast.makeText(context, R.string.project_header_draft_blocked, Toast.LENGTH_LONG).show()
+    }
+    // A viewer folder is read-only context for this conversation; never change its Agent cwd.
+    var viewerFolders by rememberSaveable { mutableStateOf(hashMapOf<String, String>()) }
+    var fileJumpRoot by rememberSaveable(uiState.currentSessionId) { mutableStateOf<String?>(null) }
+    var fileJumpPath by rememberSaveable(uiState.currentSessionId) { mutableStateOf<String?>(null) }
+    val viewerFolder = currentProject ?: fileJumpRoot ?: viewerFolders[uiState.currentSessionId]
+    val projectViewerSource = remember(appRuntime, viewerFolder) {
+        viewerFolder?.let { AlpineProjectFiles(appRuntime.alpineRuntime, it) }
+    }
+    var viewerFolderPicker by rememberSaveable(uiState.currentSessionId) { mutableStateOf(false) }
+    var viewerFolderPath by rememberSaveable(uiState.currentSessionId) { mutableStateOf<String?>(null) }
+    var viewerFolderBusy by remember(uiState.currentSessionId) { mutableStateOf(false) }
+    var viewerFolderError by remember(uiState.currentSessionId) { mutableStateOf<String?>(null) }
+    var viewerAttachment by remember(uiState.currentSessionId) { mutableStateOf<ChatAttachment?>(null) }
+    var generatedDocument by remember(uiState.currentSessionId) { mutableStateOf<WorkspaceDocumentTarget?>(null) }
+    val latestViewerSessionId by rememberUpdatedState(uiState.currentSessionId)
+    var showProjects by rememberSaveable { mutableStateOf(false) }
+    var projectFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var projectError by remember { mutableStateOf<String?>(null) }
+    var openingProject by remember { mutableStateOf(false) }
+    var viewerSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val viewerWorkspaceState = rememberSaveableStateHolder()
+    val viewerOpen = viewerSessionId == uiState.currentSessionId &&
+        projectSession?.first == uiState.currentSessionId
+    var viewerScopeByChat by rememberSaveable { mutableStateOf(hashMapOf<String, String>()) }
+    val currentViewerStateKey = "workspace:${uiState.currentSessionId}:${viewerFolder.orEmpty()}"
+    val branchReader = remember(appRuntime.alpineRuntime) { ProjectCurrentBranchReader(appRuntime.alpineRuntime) }
+    val agentRunningForBranch = uiState.sessionExecutionStates[uiState.currentSessionId]?.isRunning == true
+    val projectBranch by produceState<Pair<String, String?>?>(
+        null, currentProject, uiState.currentSessionId, uiState.currentScreen, viewerOpen, agentRunningForBranch, lifecycleOwner,
+    ) {
+        val root = currentProject
+        if (root == null || uiState.currentScreen != AppScreen.Chat) {
+            value = null
+            return@produceState
+        }
+        if (viewerOpen || agentRunningForBranch) return@produceState
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            value = root to branchReader.current(root)
+        }
+    }
+    LaunchedEffect(currentViewerStateKey, projectSession?.first) {
+        val chatId = uiState.currentSessionId
+        // A loading/new conversation briefly lacks a resolved binding. Do not confuse it
+        // with intentionally unlinking that chat's folder, or discard another chat's PTYs.
+        if (projectSession?.first == chatId && viewerScopeByChat[chatId] != currentViewerStateKey) {
+            viewerScopeByChat[chatId]?.let { oldScope ->
+                viewModel.workspaceTerminalSessions.closeScope(oldScope)
+                viewerWorkspaceState.removeState(oldScope)
+            }
+            viewerScopeByChat = HashMap(viewerScopeByChat).apply { put(chatId, currentViewerStateKey) }
+        }
+        if (viewerSessionId != chatId) viewerSessionId = null
+    }
     val workspaceFileBridge = appRuntime.workspaceFileBridge
     val alpineFileManagerRuntime = remember(appRuntime.alpineRuntime) {
         AndroidAlpineFileManagerRuntime(appRuntime.alpineRuntime)
@@ -632,6 +718,21 @@ private fun AetherAppContent(
             options = conversationModelOptions,
         )
     }
+    val currentQuotaAccount = remember(uiState.providerConfigs, conversationModelOptions, selectedConversationModelKey) {
+        val configId = conversationModelOptions.firstOrNull { it.key == selectedConversationModelKey }?.providerConfigId
+        uiState.providerConfigs.firstOrNull { it.id == configId && it.isEnabled }
+    }
+    LaunchedEffect(uiState.isStartupRouteResolved, uiState.settings.privacyPolicyAccepted, uiState.providerConfigs) {
+        val quotaAccounts = uiState.providerConfigs.takeIf {
+            !com.zhousl.aether.BuildConfig.SHOWCASE_MODE &&
+                uiState.isStartupRouteResolved && uiState.settings.privacyPolicyAccepted
+        }.orEmpty()
+        appRuntime.refreshQuotaAtStartup(quotaAccounts)
+    }
+    WatchOpenCodeQuota(currentQuotaAccount.takeIf {
+        uiState.currentScreen == AppScreen.Chat && uiState.isStartupRouteResolved &&
+            uiState.settings.privacyPolicyAccepted && !com.zhousl.aether.BuildConfig.SHOWCASE_MODE
+    })
     val pendingToolInvocations = currentSessionExecution?.pendingToolInvocations.orEmpty()
     val pendingResponseBlocks = currentSessionExecution?.pendingResponseBlocks.orEmpty()
     val pendingAssistantText = currentSessionExecution?.pendingAssistantText.orEmpty()
@@ -641,7 +742,7 @@ private fun AetherAppContent(
         sessionId = uiState.currentSessionId,
         mode = uiState.settings.agentWorkspaceMode,
     )
-    val currentRuntimeWorkspaceDirectory = appRuntime.runtimeRouter.runtimeWorkspaceDirectory(
+    val currentRuntimeWorkspaceDirectory = currentProject ?: appRuntime.runtimeRouter.runtimeWorkspaceDirectory(
         settings = uiState.settings,
         termuxWorkspaceDirectory = currentWorkspaceDirectory,
     )
@@ -689,6 +790,61 @@ private fun AetherAppContent(
         contract = ActivityResultContracts.GetMultipleContents(),
         onResult = onPickedDocuments,
     )
+    var pendingCameraName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraWorkspace by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraEditingMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val name = pendingCameraName
+        val workspace = pendingCameraWorkspace
+        val editingMessage = pendingCameraEditingMessage
+        pendingCameraName = null
+        pendingCameraWorkspace = null
+        pendingCameraEditingMessage = null
+        val output = name?.let { composerCameraFile(context, it) } ?: return@rememberLauncherForActivityResult
+        val outputUri = runCatching { composerCameraUri(context, output) }.getOrNull()
+        if (outputUri != null) runCatching {
+            context.revokeUriPermission(outputUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        if (result.resultCode != Activity.RESULT_OK || workspace == null || outputUri == null) {
+            output.delete()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val valid = withContext(Dispatchers.IO) { runCatching { verifyComposerCameraFile(output) }.getOrDefault(false) }
+            if (!valid) {
+                output.delete()
+                Toast.makeText(context, R.string.composer_camera_invalid, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            viewModel.appendComposerCameraAttachment(outputUri, ComposerCameraTarget(workspace, editingMessage)) {
+                output.delete()
+                Toast.makeText(context, R.string.composer_camera_not_attached, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    fun launchComposerCamera() {
+        if (pendingCameraName != null) return
+        val output = try {
+            prepareComposerCameraFile(context)
+        } catch (_: Exception) {
+            Toast.makeText(context, R.string.composer_camera_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val uri = composerCameraUri(context, output)
+            val target = viewModel.reserveComposerCameraTarget()
+            pendingCameraName = output.name
+            pendingCameraWorkspace = target.workspaceId
+            pendingCameraEditingMessage = target.editingMessageId
+            cameraCapture.launch(composerCameraIntent(context, uri))
+        } catch (_: Exception) {
+            pendingCameraName = null
+            pendingCameraWorkspace = null
+            pendingCameraEditingMessage = null
+            output.delete()
+            Toast.makeText(context, R.string.composer_camera_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
     val skillFolderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
         onResult = { treeUri ->
@@ -763,6 +919,7 @@ private fun AetherAppContent(
                                 destinationUri = destinationUri,
                             ))
 
+                        is PendingSaveTarget.GeneratedFile -> saveGeneratedDocument(context, saveTarget.target, destinationUri)
                         is PendingSaveTarget.WorkspaceFile -> runtimeWorkspaceFileBridge.saveWorkspaceFileToDocument(
                             settings = uiState.settings,
                             workspaceDirectory = currentRuntimeWorkspaceDirectory,
@@ -910,7 +1067,7 @@ private fun AetherAppContent(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = uiState.currentScreen == AppScreen.Chat,
+        gesturesEnabled = uiState.currentScreen == AppScreen.Chat && !viewerOpen,
         scrimColor = AetherScrim,
         drawerContent = {
             ConversationDrawer(
@@ -918,6 +1075,36 @@ private fun AetherAppContent(
                 selectedSessionId = uiState.currentSessionId,
                 sessionExecutionStates = uiState.sessionExecutionStates,
                 unviewedCompletedSessionIds = uiState.unviewedCompletedSessionIds,
+                projectSection = SharedDrawerProjectSection(
+                    projects = activeDrawerProjects,
+                    title = stringResource(R.string.project_workspace_title),
+                    ordinaryTitle = stringResource(R.string.project_workspace_ordinary_chats),
+                    addLabel = stringResource(R.string.project_workspace_add),
+                    newChatLabel = stringResource(R.string.common_new_chat),
+                    enabled = !openingProject,
+                    onAdd = {
+                        projectError = null
+                        projectFolder = null
+                        showProjects = true
+                    },
+                    onNewChat = { path ->
+                        if (!openingProject) {
+                            openingProject = true
+                            scope.launch {
+                                try {
+                                    viewModel.openProjectChat(path, context.getString(R.string.common_new_chat), forceNew = true)
+                                    drawerState.close()
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, R.string.project_workspace_open_error, Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    openingProject = false
+                                }
+                            }
+                        }
+                    },
+                ),
                 onNewChat = {
                     viewModel.startNewChat()
                     scope.launch { drawerState.close() }
@@ -1035,130 +1222,388 @@ private fun AetherAppContent(
                         target = AetherExtensionComponentChatScreen,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        ConversationScreen(
-                    conversationStateKey = uiState.currentSessionId,
-                    messages = currentMessages,
-                    workspaceDirectory = currentRuntimeWorkspaceDirectory,
-                    pendingToolInvocations = pendingToolInvocations,
-                    pendingToolInvocationStateKey = "pending-tools-${uiState.currentSessionId}",
-                    pendingResponseBlocks = pendingResponseBlocks,
-                    pendingAssistantText = pendingAssistantText,
-                    pendingStatusText = currentSessionExecution?.pendingStatusText.orEmpty(),
-                    pendingStatusDetail = currentSessionExecution?.pendingStatusDetail.orEmpty(),
-                    activeTurnStartedAtMillis = currentSessionExecution?.activeTurnStartedAtMillis,
-                    isCompacting = uiState.compactingSessionId == uiState.currentSessionId,
-                    pendingInputs = pendingInputs,
-                    inputValue = uiState.draftInput,
-                    draftAttachments = uiState.draftAttachments,
-                    modelOptions = conversationModelOptions,
-                    modelCatalogInfo = uiState.modelCatalogInfo,
-                    selectedModelKey = selectedConversationModelKey,
-                    reasoningEffort = uiState.settings.reasoningEffort,
-                    thinkingLevelsByProviderModel = uiState.thinkingLevelsByProviderModel,
-                    thinkingLevelClampsByProviderModel = uiState.thinkingLevelClampsByProviderModel,
-                    availableSkills = uiState.installedSkills.filter { it.isEnabled },
-                    availableMcpServers = emptyList(),
-                    selectedSkillIds = selectedSkillIds,
-                    selectedMcpServerIds = emptyList(),
-                    // Keep Phone Use discoverable when Accessibility still needs to be
-                    // granted; selecting it is the explicit action that requests access.
-                    agentModeAvailable = uiState.settings.agentModeAuthorizationEnabled &&
-                        localRuntimeReadyForAgentMode,
-                    agentModeSelected = agentModeSelected,
-                    agentModeDisplayState = uiState.agentModeDisplayState,
-                    chromeAvailable = chromeAvailable,
-                    chromeSelected = chromeSelected,
-                    chromeDisplayState = uiState.chromeDisplayState,
-                    allowRootImageRead = uiState.rootSetupState.isReady ||
-                        (
-                            uiState.settings.agentModeAuthorizationEnabled &&
-                                uiState.settings.phoneUseVirtualDisplayEnabled && uiState.settings.agentModeAuthorizationMethod == AgentModeAuthorizationMethod.Root &&
-                                uiState.agentModeAuthorizationState.isReady
-                            ),
-                    isEditing = uiState.editingMessageId != null,
-                    termuxSetupState = effectiveTermuxSetupState,
-                    showStarterPromptHint = uiState.showStarterPromptHint,
-                    showTermuxSetupNotice = false,
-                    onInputChanged = viewModel::updateDraftInput,
-                    onModelSelected = viewModel::setCurrentChatModelSelectionAndResolveThinkingLevels,
-                    onModelSelectorOpened = viewModel::refreshCurrentChatThinkingLevels,
-                    onReasoningEffortSelected = viewModel::setReasoningEffort,
-                    onRemoveDraftAttachment = viewModel::removeDraftAttachment,
-                    onSetSkillSelected = viewModel::setComposerSkillSelected,
-                    onSetMcpServerSelected = { _, _ -> },
-                    onSetAgentModeSelected = viewModel::setComposerAgentModeSelected,
-                    onToggleAgentModeSelected = viewModel::toggleComposerAgentModeSelected,
-                    onSetChromeSelected = viewModel::setComposerChromeSelected,
-                    onCancelEdit = viewModel::cancelMessageEdit,
-                    onSend = viewModel::sendCurrentMessage,
-                    onQueueFollowUp = viewModel::queueCurrentMessage,
-                    onSteerFollowUp = viewModel::steerCurrentMessage,
-                    onMenu = { scope.launch { drawerState.open() } },
-                    onNewChat = viewModel::startNewChat,
-                    onPickImages = {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onPickFiles = { filePicker.launch("*/*") },
-                    onSaveAttachment = { attachment ->
-                        pendingSaveTarget = PendingSaveTarget.Attachment(attachment)
-                        saveAttachmentLauncher.launch(attachment.name)
-                    },
-                    onOpenLink = { rawLink ->
-                        scope.launch {
-                            handleAssistantLink(
-                                context = context,
-                                rawLink = rawLink,
-                                onSaveWorkspaceFile = { fileLink ->
-                                    pendingSaveTarget = PendingSaveTarget.WorkspaceFile(fileLink)
-                                    saveAttachmentLauncher.launch(
-                                        workspaceFileBridge.resolveWorkspaceDownloadName(fileLink)
+                        Box(Modifier.fillMaxSize().clipToBounds()) {
+                            Box(
+                                Modifier.fillMaxSize().then(
+                                    if (viewerOpen) Modifier.clearAndSetSemantics {} else Modifier,
+                                ),
+                            ) {
+                                ConversationScreen(
+                                    quotaAccount = currentQuotaAccount,
+                                    onOpenViewer = if (!viewerOpen && !showProjects && !drawerState.isOpen &&
+                                        projectSession?.first == uiState.currentSessionId
+                                    ) {
+                                        { viewerSessionId = uiState.currentSessionId }
+                                    } else null,
+                                    conversationStateKey = uiState.currentSessionId,
+                                    messages = currentMessages,
+                                    workspaceDirectory = currentRuntimeWorkspaceDirectory,
+                                    pendingToolInvocations = pendingToolInvocations,
+                                    pendingToolInvocationStateKey = "pending-tools-${uiState.currentSessionId}",
+                                    pendingResponseBlocks = pendingResponseBlocks,
+                                    pendingAssistantText = pendingAssistantText,
+                                    pendingStatusText = currentSessionExecution?.pendingStatusText.orEmpty(),
+                                    pendingStatusDetail = currentSessionExecution?.pendingStatusDetail.orEmpty(),
+                                    activeTurnStartedAtMillis = currentSessionExecution?.activeTurnStartedAtMillis,
+                                    isCompacting = uiState.compactingSessionId == uiState.currentSessionId,
+                                    pendingInputs = pendingInputs,
+                                    inputValue = uiState.draftInput,
+                                    draftAttachments = uiState.draftAttachments,
+                                    modelOptions = conversationModelOptions,
+                                    modelCatalogInfo = uiState.modelCatalogInfo,
+                                    selectedModelKey = selectedConversationModelKey,
+                                    reasoningEffort = uiState.settings.reasoningEffort,
+                                    thinkingLevelsByProviderModel = uiState.thinkingLevelsByProviderModel,
+                                    thinkingLevelClampsByProviderModel = uiState.thinkingLevelClampsByProviderModel,
+                                    availableSkills = uiState.installedSkills.filter { it.isEnabled },
+                                    availableMcpServers = emptyList(),
+                                    selectedSkillIds = selectedSkillIds,
+                                    selectedMcpServerIds = emptyList(),
+                                    // Keep Phone Use discoverable when Accessibility still needs to be
+                                    // granted; selecting it is the explicit action that requests access.
+                                    agentModeAvailable = uiState.settings.agentModeAuthorizationEnabled &&
+                                        localRuntimeReadyForAgentMode,
+                                    agentModeSelected = agentModeSelected,
+                                    agentModeDisplayState = uiState.agentModeDisplayState,
+                                    chromeAvailable = chromeAvailable,
+                                    chromeSelected = chromeSelected,
+                                    chromeDisplayState = uiState.chromeDisplayState,
+                                    allowRootImageRead = uiState.rootSetupState.isReady ||
+                                        (
+                                            uiState.settings.agentModeAuthorizationEnabled &&
+                                                uiState.settings.phoneUseVirtualDisplayEnabled && uiState.settings.agentModeAuthorizationMethod == AgentModeAuthorizationMethod.Root &&
+                                                uiState.agentModeAuthorizationState.isReady
+                                            ),
+                                    isEditing = uiState.editingMessageId != null,
+                                    termuxSetupState = effectiveTermuxSetupState,
+                                    showStarterPromptHint = uiState.showStarterPromptHint,
+                                    showTermuxSetupNotice = false,
+                                    onInputChanged = viewModel::updateDraftInput,
+                                    onModelSelected = viewModel::setCurrentChatModelSelectionAndResolveThinkingLevels,
+                                    onModelSelectorOpened = viewModel::refreshCurrentChatThinkingLevels,
+                                    onReasoningEffortSelected = viewModel::setReasoningEffort,
+                                    onRemoveDraftAttachment = viewModel::removeDraftAttachment,
+                                    onSetSkillSelected = viewModel::setComposerSkillSelected,
+                                    onSetMcpServerSelected = { _, _ -> },
+                                    onSetAgentModeSelected = viewModel::setComposerAgentModeSelected,
+                                    onToggleAgentModeSelected = viewModel::toggleComposerAgentModeSelected,
+                                    onSetChromeSelected = viewModel::setComposerChromeSelected,
+                                    onCancelEdit = viewModel::cancelMessageEdit,
+                                    onSend = viewModel::sendCurrentMessage,
+                                    onQueueFollowUp = viewModel::queueCurrentMessage,
+                                    onSteerFollowUp = viewModel::steerCurrentMessage,
+                                    onMenu = { scope.launch { drawerState.open() } },
+                                    workspaceName = currentProject?.substringAfterLast('/'),
+                                    workspaceBranch = projectBranch?.takeIf { it.first == currentProject }?.second,
+                                    newChatAvailable = !openingHeaderProjectChat && (
+                                        !isAndroidProjectChat(uiState.currentSessionId) || projectSession?.first == uiState.currentSessionId
+                                    ),
+                                    onNewChat = {
+                                        if (currentProject == null) viewModel.startNewChat()
+                                        else viewModel.startNewChatFromProjectHeader(uiState.currentSessionId, ::headerDraftBlocked)
+                                    },
+                                    onNewWorkspaceChat = currentProject?.let { path ->
+                                        {
+                                            if (!openingHeaderProjectChat) {
+                                                val sourceChatId = uiState.currentSessionId
+                                                openingHeaderProjectChat = true
+                                                scope.launch {
+                                                    try {
+                                                        viewModel.openProjectChat(
+                                                            path, context.getString(R.string.common_new_chat), forceNew = true,
+                                                            sourceHeaderChatId = sourceChatId, onDraftBlocked = ::headerDraftBlocked,
+                                                        )
+                                                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                                        throw cancel
+                                                    } catch (_: Exception) {
+                                                        Toast.makeText(context, R.string.project_workspace_open_error, Toast.LENGTH_SHORT).show()
+                                                    } finally {
+                                                        openingHeaderProjectChat = false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onPickImages = {
+                                        imagePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onCapturePhoto = ::launchComposerCamera,
+                                    onPickFiles = { filePicker.launch("*/*") },
+                                    onSaveAttachment = { attachment ->
+                                        pendingSaveTarget = PendingSaveTarget.Attachment(attachment)
+                                        saveAttachmentLauncher.launch(attachment.name)
+                                    },
+                                    onOpenLink = { rawLink ->
+                                        val document = scopedWorkspaceDocument(currentRuntimeWorkspaceDirectory, rawLink)
+                                        if (document != null && !document.isTermux && projectSession?.first == uiState.currentSessionId) {
+                                            fileJumpRoot = document.root
+                                            fileJumpPath = document.relative
+                                            viewerSessionId = uiState.currentSessionId
+                                        } else if (document != null) generatedDocument = document
+                                        else scope.launch {
+                                            handleAssistantLink(
+                                                context = context,
+                                                rawLink = rawLink,
+                                                onSaveWorkspaceFile = { fileLink ->
+                                                    pendingSaveTarget = PendingSaveTarget.WorkspaceFile(fileLink)
+                                                    saveAttachmentLauncher.launch(
+                                                        workspaceFileBridge.resolveWorkspaceDownloadName(fileLink)
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    },
+                                    onEditMessage = { messageId ->
+                                        activeSession?.let { viewModel.startEditingUserMessage(it.id, messageId) }
+                                    },
+                                    onDeleteMessage = { messageId ->
+                                        activeSession?.let { viewModel.deleteMessage(it.id, messageId) }
+                                    },
+                                    onRedoAgentMessage = { messageId ->
+                                        activeSession?.let { viewModel.redoAgentMessage(it.id, messageId) }
+                                    },
+                                    onRetryUserMessage = { messageId ->
+                                        activeSession?.let { viewModel.retryUserMessage(it.id, messageId) }
+                                    },
+                                    onSwitchUserMessageBranch = { messageId, delta ->
+                                        activeSession?.let { viewModel.switchUserMessageBranch(it.id, messageId, delta) }
+                                    },
+                                    onCopyMessage = { message ->
+                                        clipboardManager.setText(AnnotatedString(message.text))
+                                        Toast.makeText(context, context.getString(R.string.file_reply_copied), Toast.LENGTH_SHORT).show()
+                                    },
+                                    onRequestTermuxPermission = { requestTermuxPermission("chat_termux_permission") },
+                                    onOpenAppPermissions = {
+                                        startTermuxSetupAction("chat_app_permissions") { openAppPermissionSettings(context) }
+                                    },
+                                    onOpenTermuxSettings = {
+                                        startTermuxSetupAction("chat_termux_settings") { openTermuxSettings(context) }
+                                    },
+                                    onOpenTermux = {
+                                        startTermuxSetupAction("chat_open_termux") { openTermux(context) }
+                                    },
+                                    onInstallTermux = {
+                                        startTermuxSetupAction("chat_install_termux") { openTermuxInstallPage(context) }
+                                    },
+                                    onRefreshTermuxSetup = viewModel::refreshTermuxSetup,
+                                    onAttachAgentModePreviewSurface = viewModel::attachAgentModePreviewSurface,
+                                    onDetachAgentModePreviewSurface = viewModel::detachAgentModePreviewSurface,
+                                    onPauseGeneration = viewModel::pauseGeneration,
+                                    onResumeTurn = { responseId ->
+                                        viewModel.resumeInterruptedTurn(uiState.currentSessionId, responseId)
+                                    },
+                                    onDismissTermuxSetupNotice = viewModel::dismissTermuxSetupNotice,
+                                    onDismissStarterPromptHint = viewModel::dismissStarterPromptHint,
+                                    isSending = isCurrentSessionRunning,
+                                )
+                            }
+                            generatedDocument?.let { target ->
+                                val source = remember(appRuntime, target.root) { generatedDocumentSource(context, target) }
+                                if (source != null) WorkspaceDocumentPreviewDialog(target, source,
+                                    onDismiss = { generatedDocument = null },
+                                    onSave = {
+                                        pendingSaveTarget = PendingSaveTarget.GeneratedFile(target)
+                                        saveAttachmentLauncher.launch(target.name)
+                                    },
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = viewerOpen,
+                                modifier = Modifier.fillMaxSize(),
+                                enter = if (reduceMotion) EnterTransition.None else slideInHorizontally(
+                                    animationSpec = tween(220),
+                                    initialOffsetX = { it },
+                                ),
+                                exit = ExitTransition.None,
+                            ) {
+                                val gitGraph = remember(appRuntime.alpineRuntime, viewerFolder) {
+                                    viewerFolder?.let { alpineProjectGitGraphSource(appRuntime.alpineRuntime, it) }
+                                }
+                                val viewerDocuments = remember(currentMessages) {
+                                    currentMessages.asReversed().asSequence().flatMap { it.attachments.asSequence() }
+                                        .distinctBy { it.id }.take(100)
+                                        .map { attachment -> ProjectViewerDocument(attachment.name) { viewerAttachment = attachment } }
+                                        .toList()
+                                }
+                                viewerWorkspaceState.SaveableStateProvider(currentViewerStateKey) {
+                                    ProjectViewer(
+                                        projectName = currentProject?.substringAfterLast('/')
+                                            ?: stringResource(R.string.chat_viewer_workspace_title),
+                                        projectRoot = viewerFolder,
+                                        onBack = {
+                                            viewerSessionId = null
+                                            fileJumpRoot = null
+                                            fileJumpPath = null
+                                        },
+                                        source = projectViewerSource,
+                                        fileToOpen = fileJumpPath,
+                                        onFileOpened = { fileJumpPath = null },
+                                        allowFileActions = currentProject != null,
+                                        gitGraph = gitGraph,
+                                        documents = viewerDocuments,
+                                        addToDraft = { note ->
+                                            if (note.isNotBlank()) {
+                                                val original = uiState.draftInput.trimEnd()
+                                                viewModel.updateDraftInput(
+                                                    if (original.isEmpty()) note else "$original\n\n$note",
+                                                )
+                                                viewerSessionId = null
+                                            }
+                                        },
+                                        addWebDraft = { annotation ->
+                                            if (annotation.text.isNotBlank() && latestViewerSessionId == uiState.currentSessionId) {
+                                                val photos = annotation.screenshots.distinct().take(8).mapNotNull { webSelectionUri(context, it) }
+                                                val target = viewModel.reserveComposerCameraTarget()
+                                                viewModel.appendWebAnnotationDraft(annotation.text, photos, target)
+                                                viewerSessionId = null
+                                            }
+                                        },
+                                        onCloseTerminal = { tabId ->
+                                            viewModel.workspaceTerminalSessions.closeTab(currentViewerStateKey, tabId)
+                                        },
+                                        preferredTerminal = { tabId, onTerminalBack ->
+                                            var pinnedRuntime by rememberSaveable { mutableStateOf("") }
+                                            val runtime = LocalRuntimeId.fromStorage(pinnedRuntime) ?: uiState.settings.defaultRuntimeId
+                                            val ready = when (runtime) {
+                                                LocalRuntimeId.Alpine -> uiState.alpineSetupState.isReady
+                                                LocalRuntimeId.Termux -> effectiveTermuxSetupState.isReady
+                                                null -> false
+                                            }
+                                            LaunchedEffect(runtime, ready) {
+                                                if (pinnedRuntime.isBlank() && ready && runtime != null) {
+                                                    pinnedRuntime = runtime.storageValue
+                                                }
+                                            }
+                                            val openTermuxFallback = {
+                                                startTermuxSetupAction("workspace_open_termux") { openTermux(context) }
+                                            }
+                                            val terminalContent: @Composable () -> Unit = {
+                                                val released = viewModel.workspaceTerminalSessions.releaseRevision
+                                                val holder = remember(viewModel, currentViewerStateKey, tabId, released) {
+                                                    viewModel.workspaceTerminalSessions.forTab(currentViewerStateKey, tabId)
+                                                }
+                                                if (holder == null) Text(
+                                                    text = stringResource(R.string.workspace_terminal_capacity),
+                                                    modifier = Modifier.padding(16.dp),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                ) else WorkspaceAlpineTerminalScreen(
+                                                    terminal = holder,
+                                                    createLaunchSpec = {
+                                                        if (runtime == LocalRuntimeId.Termux) {
+                                                            viewModel.createWorkspaceTermuxTerminalLaunchSpec()
+                                                        } else {
+                                                            viewModel.createWorkspaceAlpineTerminalLaunchSpec(uiState.currentSessionId, viewerFolder)
+                                                        }
+                                                    },
+                                                    onClose = onTerminalBack,
+                                                    runtimeLabel = runtime?.displayName ?: "Alpine",
+                                                    onOpenTermux = if (runtime == LocalRuntimeId.Termux) openTermuxFallback else null,
+                                                    onOpenRuntimeSettings = viewModel::openSettings,
+                                                )
+                                            }
+                                            WorkspacePreferredTerminal(
+                                                runtime = runtime,
+                                                terminalReady = ready,
+                                                onOpenTermux = openTermuxFallback,
+                                                onOpenRuntimeSettings = viewModel::openSettings,
+                                                alpineContent = terminalContent,
+                                                termuxContent = terminalContent,
+                                            )
+                                        },
+                                        workspaceControls = if (currentProject == null) {
+                                            {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        viewerFolder ?: stringResource(R.string.chat_viewer_no_folder),
+                                                        modifier = Modifier.weight(1f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                    )
+                                                    TextButton(onClick = {
+                                                        viewerFolderPath = null
+                                                        viewerFolderError = null
+                                                        viewerFolderPicker = true
+                                                    }) {
+                                                        Text(stringResource(if (viewerFolder == null) {
+                                                            R.string.chat_viewer_choose_folder
+                                                        } else R.string.chat_viewer_change_folder))
+                                                    }
+                                                    if (viewerFolder != null) {
+                                                        TextButton(onClick = {
+                                                            fileJumpRoot = null
+                                                            fileJumpPath = null
+                                                            viewerFolders = HashMap(viewerFolders).apply { remove(uiState.currentSessionId) }
+                                                        }) { Text(stringResource(R.string.chat_viewer_clear_folder)) }
+                                                    }
+                                                }
+                                            }
+                                        } else null,
                                     )
-                                },
-                            )
+                                }
+                                if (viewerFolderPicker && currentProject == null) {
+                                    ProjectWorkspaceDialog(
+                                        roots = projectRegistry.roots,
+                                        active = viewerFolder,
+                                        alpineRoot = alpineRoot,
+                                        folders = workspaceFolders,
+                                        relative = viewerFolderPath,
+                                        busy = viewerFolderBusy,
+                                        error = viewerFolderError,
+                                        onBrowse = { viewerFolderError = null; viewerFolderPath = it },
+                                        onOpen = { path, _ ->
+                                            if (!viewerFolderBusy) {
+                                                val session = uiState.currentSessionId
+                                                viewerFolderBusy = true
+                                                viewerFolderError = null
+                                                scope.launch {
+                                                    try {
+                                                        AlpineProjectFiles(appRuntime.alpineRuntime, path).folderPaths("")
+                                                        if (latestViewerSessionId == session) {
+                                                            fileJumpRoot = null
+                                                            fileJumpPath = null
+                                                            viewerFolders = HashMap(viewerFolders).apply {
+                                                                if (size >= 50 && !containsKey(session)) keys.firstOrNull()?.let { remove(it) }
+                                                                put(session, path)
+                                                            }
+                                                            viewerFolderPicker = false
+                                                        }
+                                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                                        throw e
+                                                    } catch (_: Exception) {
+                                                        if (latestViewerSessionId == session) {
+                                                            viewerFolderError = context.getString(R.string.project_workspace_open_error)
+                                                        }
+                                                    } finally {
+                                                        if (latestViewerSessionId == session) viewerFolderBusy = false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onCreate = { _, _ -> },
+                                        onResetError = { viewerFolderError = null },
+                                        onClose = { viewerFolderPicker = false },
+                                        selectExistingOnly = true,
+                                    )
+                                }
+                                viewerAttachment?.let { attachment ->
+                                    AttachmentPreviewDialog(
+                                        attachment = attachment,
+                                        onDismiss = { viewerAttachment = null },
+                                        onSave = {
+                                            pendingSaveTarget = PendingSaveTarget.Attachment(attachment)
+                                            saveAttachmentLauncher.launch(attachment.name)
+                                        },
+                                    )
+                                }
+                            }
                         }
-                    },
-                    onEditMessage = { messageId ->
-                        activeSession?.let { viewModel.startEditingUserMessage(it.id, messageId) }
-                    },
-                    onDeleteMessage = { messageId ->
-                        activeSession?.let { viewModel.deleteMessage(it.id, messageId) }
-                    },
-                    onRedoAgentMessage = { messageId ->
-                        activeSession?.let { viewModel.redoAgentMessage(it.id, messageId) }
-                    },
-                    onRetryUserMessage = { messageId ->
-                        activeSession?.let { viewModel.retryUserMessage(it.id, messageId) }
-                    },
-                    onSwitchUserMessageBranch = { messageId, delta ->
-                        activeSession?.let { viewModel.switchUserMessageBranch(it.id, messageId, delta) }
-                    },
-                    onCopyMessage = { message ->
-                        clipboardManager.setText(AnnotatedString(message.text))
-                        Toast.makeText(context, context.getString(R.string.file_reply_copied), Toast.LENGTH_SHORT).show()
-                    },
-                    onRequestTermuxPermission = { requestTermuxPermission("chat_termux_permission") },
-                    onOpenAppPermissions = {
-                        startTermuxSetupAction("chat_app_permissions") { openAppPermissionSettings(context) }
-                    },
-                    onOpenTermuxSettings = {
-                        startTermuxSetupAction("chat_termux_settings") { openTermuxSettings(context) }
-                    },
-                    onOpenTermux = {
-                        startTermuxSetupAction("chat_open_termux") { openTermux(context) }
-                    },
-                    onInstallTermux = {
-                        startTermuxSetupAction("chat_install_termux") { openTermuxInstallPage(context) }
-                    },
-                    onRefreshTermuxSetup = viewModel::refreshTermuxSetup,
-                    onAttachAgentModePreviewSurface = viewModel::attachAgentModePreviewSurface,
-                    onDetachAgentModePreviewSurface = viewModel::detachAgentModePreviewSurface,
-                    onPauseGeneration = viewModel::pauseGeneration,
-                    onDismissTermuxSetupNotice = viewModel::dismissTermuxSetupNotice,
-                    onDismissStarterPromptHint = viewModel::dismissStarterPromptHint,
-                            isSending = isCurrentSessionRunning,
-                        )
                     }
 
                     AppScreen.Settings -> AetherExtensionComponentHost(
@@ -1192,6 +1637,7 @@ private fun AetherAppContent(
                     defaultNamingModelKey = uiState.settings.defaultNamingModelKey,
                     defaultCompactingModelKey = uiState.settings.defaultCompactingModelKey,
                     providerConfigs = uiState.providerConfigs,
+                    currentChatModelKey = selectedConversationModelKey,
                     usageStatisticsSnapshots = uiState.usageStatisticsSnapshots,
                     scheduledTasks = uiState.scheduledTasks,
                     termuxSetupState = effectiveTermuxSetupState,
@@ -1327,6 +1773,53 @@ private fun AetherAppContent(
             }
         }
 
+        if (showProjects && uiState.currentScreen == AppScreen.Chat) {
+            fun openOrCreateProject(register: Boolean, folder: suspend () -> String) {
+                if (openingProject) return
+                openingProject = true
+                projectError = null
+                scope.launch {
+                    try {
+                        val path = folder()
+                        viewModel.openProjectChat(path, path.substringAfterLast('/'))
+                        if (register) projectRegistry.add(path)
+                        showProjects = false
+                        projectFolder = null
+                        drawerState.close()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: java.nio.file.FileAlreadyExistsException) {
+                        projectError = context.getString(R.string.project_workspace_name_exists)
+                    } catch (e: IllegalArgumentException) {
+                        projectError = context.getString(R.string.project_workspace_name_invalid)
+                    } catch (e: Exception) {
+                        projectError = e.message ?: context.getString(R.string.project_workspace_open_error)
+                    } finally {
+                        openingProject = false
+                    }
+                }
+            }
+            ProjectWorkspaceDialog(
+                roots = projectRegistry.roots,
+                active = currentProject,
+                alpineRoot = alpineRoot,
+                folders = workspaceFolders,
+                relative = projectFolder,
+                busy = openingProject,
+                error = projectError,
+                onBrowse = { projectError = null; projectFolder = it },
+                onOpen = { path, register -> openOrCreateProject(register) { path } },
+                onCreate = { parent, name ->
+                    openOrCreateProject(true) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            appRuntime.alpineRuntime.createAetherProjectFolder(parent, name)
+                        }
+                    }
+                },
+                onResetError = { projectError = null },
+                onClose = { showProjects = false; projectFolder = null },
+            )
+        }
         if (uiState.isStartupRouteResolved && !uiState.settings.privacyPolicyAccepted && !com.zhousl.aether.BuildConfig.SHOWCASE_MODE) {
             PrivacyPolicyConsentDialog(
                 onOpenPolicy = { openPrivacyPolicy(context) },

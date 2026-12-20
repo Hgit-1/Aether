@@ -2,6 +2,9 @@ package com.zhousl.aether
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import android.webkit.WebView
+import java.io.File
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -39,6 +42,11 @@ import com.zhousl.aether.runtime.TermuxRuntime
 import com.zhousl.aether.termux.TermuxBashTool
 import com.zhousl.aether.termux.TermuxRuntimeOperations
 import kotlinx.coroutines.CoroutineExceptionHandler
+import com.zhousl.aether.data.LlmProviderConfig
+import com.zhousl.aether.ui.OpenCodeQuotaCacheProvider
+import com.zhousl.aether.ui.StartupQuotaRefresh
+import com.zhousl.aether.ui.LiveOpenCodeQuota
+import com.zhousl.aether.ui.OpenCodeQuotaRefreshTrigger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,25 +57,50 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class AetherApplication : Application() {
-    val uiSession by lazy(LazyThreadSafetyMode.NONE) { AetherUiSession() }
+    private var projectWebProcess = false
+    internal var isolatedProjectWebReady = false
+        private set
+
+    val uiSession by lazy(LazyThreadSafetyMode.NONE) {
+        check(!projectWebProcess) { "Main UI state is unavailable in the project browser process." }
+        AetherUiSession()
+    }
     val runtime: AetherAppRuntime by lazy(LazyThreadSafetyMode.NONE) {
+        check(!projectWebProcess) { "Main app state is unavailable in the project browser process." }
         AetherAppRuntime(this)
+    }
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        projectWebProcess = currentAetherProcessName() == "${base.packageName}:project_web"
+        // Application attachment occurs before content providers are created. No other
+        // android.webkit APIs may be used here until the isolated suffix is in place.
+        if (projectWebProcess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            isolatedProjectWebReady = try {
+                WebView.setDataDirectorySuffix("project_web")
+                true
+            } catch (_: RuntimeException) {
+                false
+            } catch (_: LinkageError) {
+                false
+            }
+        }
     }
     @Volatile
     private var isPostHogInitialized = false
 
     override fun onCreate() {
         super.onCreate()
-        runtime.initialize()
+        if (!projectWebProcess) runtime.initialize()
     }
 
     override fun onTerminate() {
-        runtime.nativeModManager.shutdown()
+        if (!projectWebProcess) runtime.nativeModManager.shutdown()
         super.onTerminate()
     }
 
     fun initializePostHog() {
-        if (isPostHogInitialized || BuildConfig.POSTHOG_API_KEY.isBlank()) return
+        if (projectWebProcess || isPostHogInitialized || BuildConfig.POSTHOG_API_KEY.isBlank()) return
         synchronized(this) {
             if (isPostHogInitialized || BuildConfig.POSTHOG_API_KEY.isBlank()) return
             val config = PostHogAndroidConfig(
@@ -93,10 +126,42 @@ class AetherApplication : Application() {
     }
 }
 
+private fun currentAetherProcessName(): String? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Application.getProcessName()
+    } else {
+        // The private Activity is not launched on these versions. Keep this guard so
+        // even a framework restoration cannot initialize the main runtime here.
+        runCatching {
+            File("/proc/self/cmdline").inputStream().use { input ->
+                val bytes = ByteArray(1024)
+                val count = input.read(bytes)
+                if (count <= 0) null else {
+                    val stop = (0 until count).firstOrNull { bytes[it] == 0.toByte() } ?: count
+                    String(bytes, 0, stop, Charsets.UTF_8)
+                }
+            }
+        }.getOrNull()
+    }
+
 class AetherAppRuntime(
     private val application: AetherApplication,
 ) {
     val diagnosticLogger = AetherDiagnosticLogger(application)
+    internal val liveOpenCodeQuota by lazy {
+        LiveOpenCodeQuota(save = OpenCodeQuotaCacheProvider.get(application)::save)
+    }
+    private val startupQuotaRefresh by lazy {
+        StartupQuotaRefresh(save = OpenCodeQuotaCacheProvider.get(application)::save,
+            refreshAccount = { liveOpenCodeQuota.refresh(it, OpenCodeQuotaRefreshTrigger.Visible) })
+    }
+
+    internal fun refreshQuotaAtStartup(accounts: List<LlmProviderConfig>) {
+        liveOpenCodeQuota.setAccounts(accounts)
+        startupQuotaRefresh.setAccounts(accounts)
+        if (accounts.isNotEmpty()) appScope.launch { startupQuotaRefresh.refresh() }
+    }
+
     private val appScope = CoroutineScope(
         SupervisorJob() +
             Dispatchers.Default +
@@ -236,6 +301,9 @@ class AetherAppRuntime(
         piCompletionClient = piCompletionClient,
         piKernelBridge = piKernelBridge,
         piAgentRunner = piAgentRunner,
+        onProviderTurnCompleted = { account ->
+            appScope.launch { liveOpenCodeQuota.refresh(account, OpenCodeQuotaRefreshTrigger.Used) }
+        },
     )
 
     fun initialize() {

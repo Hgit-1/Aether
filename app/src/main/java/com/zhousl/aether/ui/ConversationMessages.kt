@@ -147,6 +147,7 @@ import com.zhousl.aether.ui.theme.AetherTertiary
 import com.zhousl.aether.termux.TermuxContract
 import com.zhousl.aether.termux.TermuxSetupIssue
 import com.zhousl.aether.termux.TermuxSetupState
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -903,7 +904,7 @@ private fun AssistantMessageBlock(
             )
         }
         AssistantAttachments(
-            attachments = message.attachments,
+            attachments = message.attachments.filter { it.kind != AttachmentKind.File },
             onOpenAttachment = onOpenAttachment,
         )
         }
@@ -915,6 +916,8 @@ private fun AssistantMessageBlock(
                 onLinkClick = onOpenLink,
             )
         }
+        AssistantAttachments(message.attachments.filter { it.kind == AttachmentKind.File }, onOpenAttachment)
+        GeneratedDocumentCards(remember(message) { listOf(message) }, workspaceDirectory, onOpenLink)
         if (message.statusText.isNotBlank()) {
             ReconnectingStatusCard(
                 text = message.statusText,
@@ -973,7 +976,7 @@ private fun AssistantMessageWorkContent(
         )
     }
     AssistantAttachments(
-        attachments = message.attachments,
+        attachments = message.attachments.filter { it.kind != AttachmentKind.File },
         onOpenAttachment = onOpenAttachment,
     )
 }
@@ -991,7 +994,7 @@ fun ConversationAssistantGroupBubble(
     onDelete: () -> Unit,
     sessionTotalTokens: Long? = null,
 ) {
-    val messages = mergeAdjacentWorkMessages(rawMessages)
+    val messages = remember(rawMessages) { mergeAdjacentWorkMessages(rawMessages) }
     if (messages.isEmpty()) return
     val groupUsageStatistics = messages.lastOrNull { it.usageStatistics != null }?.usageStatistics
     val thoughtDurationMillis = messages.lastOrNull()?.thoughtDurationMillis
@@ -1030,6 +1033,9 @@ fun ConversationAssistantGroupBubble(
                         onLinkClick = onOpenLink,
                     )
                 }
+            AssistantAttachments(messages.flatMap { it.attachments }.filter { it.kind == AttachmentKind.File }
+                .distinctBy { it.id }, onOpenAttachment)
+            GeneratedDocumentCards(messages, workspaceDirectory, onOpenLink)
             if (showActions) {
                 AssistantMessageActions(
                     usageStatistics = groupUsageStatistics,
@@ -1140,6 +1146,9 @@ fun ConversationAssistantGroupBubble(
                 onOpenLink = onOpenLink,
             )
         }
+        AssistantAttachments(messages.flatMap { it.attachments }.filter { it.kind == AttachmentKind.File }
+            .distinctBy { it.id }, onOpenAttachment)
+        GeneratedDocumentCards(messages, workspaceDirectory, onOpenLink)
         if (showActions) {
             AssistantMessageActions(
                 usageStatistics = groupUsageStatistics,
@@ -1246,7 +1255,7 @@ private fun AssistantGroupMessageContent(
     }
     if (!showAttachmentsAfterReply) {
         AssistantAttachments(
-            attachments = message.attachments,
+            attachments = message.attachments.filter { it.kind != AttachmentKind.File },
             onOpenAttachment = onOpenAttachment,
         )
     }
@@ -1260,7 +1269,7 @@ private fun AssistantGroupMessageContent(
     }
     if (showAttachmentsAfterReply) {
         AssistantAttachments(
-            attachments = message.attachments,
+            attachments = message.attachments.filter { it.kind != AttachmentKind.File },
             onOpenAttachment = onOpenAttachment,
         )
     }
@@ -2801,7 +2810,37 @@ fun AttachmentPreviewDialog(
 
             when (attachment.kind) {
                 AttachmentKind.Image -> AttachmentImagePreview(attachment)
-                AttachmentKind.File -> AttachmentFilePreview(attachment)
+                AttachmentKind.File -> {
+                    val office = officeDocumentKind(attachment.name)
+                    if (office != null) {
+                        val context = LocalContext.current.applicationContext
+                        OfficeDocumentPreview(office, attachment.id, { file ->
+                            withContext(Dispatchers.IO) {
+                                require(attachment.sizeBytes?.let { it <= office.maxBytes } != false)
+                                val uri = Uri.parse(attachment.uri)
+                                val input = if (uri.scheme == "content") {
+                                    try {
+                                        context.contentResolver.openInputStream(uri)
+                                    } catch (_: java.io.FileNotFoundException) {
+                                        null
+                                    } catch (_: SecurityException) {
+                                        null
+                                    }
+                                } else null
+                                if (input != null) {
+                                    input.use { copyPreviewFile(it, file, office.maxBytes) { coroutineContext.ensureActive() } }
+                                } else {
+                                    val runtime = (context as? AetherApplication)?.runtime
+                                        ?: throw java.io.IOException("Attachment unavailable")
+                                    val target = scopedWorkspaceDocument(runtime.alpineRuntime.workspaceRoot, attachment.workspacePath)
+                                        ?.takeIf { attachment.workspacePath.startsWith(runtime.alpineRuntime.workspaceRoot + "/") }
+                                        ?: throw java.io.IOException("Attachment unavailable")
+                                    AlpineProjectFiles(runtime.alpineRuntime, target.root).exportDocument(target.relative, file, office.maxBytes)
+                                }
+                            }
+                        }, Modifier.weight(1f, fill = false).heightIn(max = 520.dp))
+                    } else AttachmentFilePreview(attachment)
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2852,6 +2891,7 @@ private fun AttachmentFilePreview(
     attachment: ChatAttachment,
 ) {
     val preview = rememberAttachmentTextPreview(attachment)
+    val legacyOffice = attachment.name.substringAfterLast('.', "").lowercase() in setOf("doc", "xls", "ppt")
 
     Column(
         modifier = Modifier
@@ -2863,7 +2903,7 @@ private fun AttachmentFilePreview(
     ) {
         if (preview == null) {
             Text(
-                text = stringResource(R.string.attachment_file_preview_unavailable),
+                text = stringResource(if (legacyOffice) R.string.office_legacy_preview else R.string.attachment_file_preview_unavailable),
                 style = MaterialTheme.typography.bodyMedium,
                 color = AetherOnSurfaceVariant,
             )
@@ -2875,7 +2915,9 @@ private fun AttachmentFilePreview(
                         .heightIn(min = 160.dp, max = 360.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Text(
+                    if (projectViewerIsMarkdown(attachment.name)) {
+                        MarkdownContent(preview.text, offlinePreview = true)
+                    } else Text(
                         text = preview.text,
                         style = MaterialTheme.typography.bodyMedium,
                         color = AetherOnSurface,

@@ -1,0 +1,8 @@
+<resources>
+    <string name="project_web_native_js_off">JS 关闭</string>
+    <string name="project_web_native_js_on">JS 已开</string>
+    <string name="project_web_native_js_enable">启用 JavaScript</string>
+    <string name="project_web_native_js_confirm">允许当前网站运行脚本？</string>
+    <string name="project_web_native_js_info">动态网页可能需要 JavaScript。仅在信任这个网站时启用；它不会与 Aether 共享应用数据。开启期间暂停网页原地点选。</string>
+    <string name="project_web_native_fullscreen">在应用内全屏打开</string>
+</resources>

@@ -1,0 +1,8 @@
+<resources>
+    <string name="chat_viewer_workspace_title">Chat workspace</string>
+    <string name="chat_viewer_no_folder">No workspace folder</string>
+    <string name="chat_viewer_choose_folder">Choose folder</string>
+    <string name="chat_viewer_change_folder">Change</string>
+    <string name="chat_viewer_clear_folder">Unlink</string>
+    <string name="chat_viewer_folder_scope">View an Alpine workspace folder without moving the conversation into a project or changing its working directory.</string>
+</resources>

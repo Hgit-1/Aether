@@ -111,6 +111,8 @@ data class PiCompletionResult(
     val sessionLeafId: String = "",
     val runtime: String = "",
     val cwd: String = "",
+    val interruptedOperationCount: Int = 0,
+    val isLocalRecovery: Boolean = false,
 )
 
 fun AppSettings.toPiModelConfig(
@@ -211,6 +213,8 @@ fun JSONObject.toPiCompletionResult(): PiCompletionResult =
         sessionLeafId = optString("session_leaf_id"),
         runtime = optString("runtime"),
         cwd = optString("cwd"),
+        interruptedOperationCount = optInt("interrupted_operation_count").coerceAtLeast(0),
+        isLocalRecovery = optBoolean("local_recovery"),
     )
 
 fun PiCompletionResult.toProviderPayloadJson(): String = JSONObject().apply {
@@ -226,6 +230,7 @@ fun PiCompletionResult.toProviderPayloadJson(): String = JSONObject().apply {
     if (sessionLeafId.isNotBlank()) put("piSessionLeafId", sessionLeafId)
     if (runtime.isNotBlank()) put("piRuntime", runtime)
     if (cwd.isNotBlank()) put("piCwd", cwd)
+    if (interruptedOperationCount > 0) put("interruptedOperationCount", interruptedOperationCount)
     usage?.let { tokenUsage ->
         put(
             "usage",

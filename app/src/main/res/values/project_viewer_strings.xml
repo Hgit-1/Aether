@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="project_viewer_tab_files">Files</string>
+    <string name="project_viewer_tab_diff">Diff</string>
+    <string name="project_viewer_tab_web">Web</string>
+    <string name="project_viewer_back">Back to conversation</string>
+    <string name="project_viewer_refresh">Refresh</string>
+    <string name="project_viewer_preview_html">Preview HTML</string>
+    <string name="project_viewer_empty_directory">No files in this folder.</string>
+    <string name="project_viewer_entry_limit">Showing up to %1$d entries.</string>
+    <string name="project_viewer_empty_diff">No changes in this working tree.</string>
+    <string name="project_viewer_static_notice">Static preview · no scripts, local assets or network</string>
+    <string name="project_viewer_html_limit">This HTML file is too large to preview.</string>
+    <string name="project_viewer_up">Up</string>
+    <string name="project_viewer_load_error">Could not load this view.</string>
+    <string name="project_viewer_truncated">Preview truncated.</string>
+    <string name="project_viewer_html_crash">The preview closed. Use Refresh to try again.</string>
+    <string name="project_viewer_address">Web address</string>
+    <string name="project_viewer_go">Go</string>
+    <string name="project_viewer_address_error">Enter an HTTP or HTTPS address without credentials.</string>
+    <string name="project_viewer_web_hint">Enter a site to open its read-only web preview.</string>
+    <string name="project_viewer_web_isolation">This device does not support an isolated in-app web profile.</string>
+    <string name="project_viewer_no_browser">No browser is available to open this address.</string>
+    <string name="project_viewer_open_browser">Open in browser</string>
+    <string name="project_viewer_web_crash">The web preview closed. Tap Go to try again.</string>
+    <string name="project_viewer_web_start_error">The isolated web preview could not start.</string>
+    <string name="project_viewer_no_folder">Choose a folder to browse workspace files.</string>
+    <string name="project_viewer_no_documents">No documents in this conversation yet.</string>
+    <string name="project_viewer_chat_documents">Conversation documents</string>
+    <string name="project_viewer_raw_file">Source</string>
+    <string name="project_viewer_diff_no_folder">Choose a Git folder to see changes.</string>
+    <string name="project_viewer_git_no_folder">Choose a Git folder to see branches and commits.</string>
+    <string name="project_viewer_web_back">Previous web page</string>
+    <string name="project_viewer_web_forward">Next web page</string>
+    <string name="project_viewer_web_reload">Reload this page</string>
+</resources>

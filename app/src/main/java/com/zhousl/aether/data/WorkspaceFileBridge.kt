@@ -24,7 +24,6 @@ import org.json.JSONObject
 
 private const val MaxWorkspaceDownloadBytes = 32 * 1024 * 1024
 private const val WorkspaceImportChunkBytes = 48 * 1024
-private const val WorkspaceTransferChunkBytes = 6 * 1024
 private const val WorkspaceUploadChunkChars = 64 * 1024
 private const val MaxAnalyzeInlineBytes = 5 * 1024 * 1024
 private const val WorkspaceImportProgressIntervalMillis = 500L
@@ -247,42 +246,10 @@ class WorkspaceFileBridge(
             workingDirectory = workingDirectory,
         )
         val output = ByteArrayOutputStream()
-        var expectedSizeBytes: Long? = null
-        var offsetBytes = 0L
-
-        while (expectedSizeBytes == null || offsetBytes < expectedSizeBytes) {
-            val remainingBudget = byteLimit.toLong() - offsetBytes
-            if (remainingBudget <= 0L) {
-                error("File is larger than ${formatBytes(byteLimit.toLong())}: $absolutePath")
-            }
-
-            val chunk = readWorkspaceFileChunk(
-                absolutePath = absolutePath,
-                offsetBytes = offsetBytes,
-                byteLimit = minOf(
-                    WorkspaceTransferChunkBytes,
-                    remainingBudget.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1),
-                ),
-                maxTotalBytes = byteLimit,
-            ).getOrThrow()
-
-            expectedSizeBytes = chunk.sizeBytes
-            if (expectedSizeBytes == 0L) {
-                break
-            }
-            if (chunk.bytes.isEmpty()) {
-                error("Couldn't read file data from $absolutePath.")
-            }
-
-            output.write(chunk.bytes)
-            offsetBytes += chunk.bytes.size
-        }
-
-        val sizeBytes = expectedSizeBytes ?: 0L
+        val sizeBytes = readWorkspaceChunks(byteLimit, { offset, count ->
+            readWorkspaceFileChunk(absolutePath, offset, count, byteLimit).getOrThrow()
+        }, output::write)
         val bytes = output.toByteArray()
-        if (bytes.size.toLong() != sizeBytes) {
-            error("Workspace read returned ${bytes.size} bytes, expected $sizeBytes.")
-        }
 
         WorkspaceFilePayload(
             absolutePath = absolutePath,
@@ -348,33 +315,10 @@ class WorkspaceFileBridge(
         val absolutePath = resolveTermuxPath(path = path)
         val resolver = context.contentResolver
         val didWrite = resolver.openOutputStream(destinationUri, "w")?.use { output ->
-            var expectedSizeBytes: Long? = null
-            var bytesWritten = 0L
-
-            while (expectedSizeBytes == null || bytesWritten < expectedSizeBytes) {
-                val remainingBudget = (byteLimit.toLong() - bytesWritten).coerceAtLeast(0L)
-                val chunk = readWorkspaceFileChunk(
-                    absolutePath = absolutePath,
-                    offsetBytes = bytesWritten,
-                    byteLimit = minOf(
-                        WorkspaceTransferChunkBytes,
-                        remainingBudget.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1),
-                    ),
-                    maxTotalBytes = byteLimit,
-                ).getOrThrow()
-
-                expectedSizeBytes = chunk.sizeBytes
-                if (expectedSizeBytes == 0L) {
-                    break
-                }
-                if (chunk.bytes.isEmpty()) {
-                    error("Couldn't read file data from $absolutePath.")
-                }
-
-                output.write(chunk.bytes)
-                output.flush()
-                bytesWritten += chunk.bytes.size
-            }
+            readWorkspaceChunks(byteLimit, { offset, count ->
+                readWorkspaceFileChunk(absolutePath, offset, count, byteLimit).getOrThrow()
+            }, output::write)
+            output.flush()
 
             true
         } ?: false
@@ -762,11 +706,43 @@ class WorkspaceFileBridge(
         )
     }
 
+    internal suspend fun generatedDocumentPresence(root: String, paths: List<String>): Set<Int> = withContext(Dispatchers.IO) {
+        require(paths.size <= 8)
+        val command = buildString {
+            appendCommonShellPreamble(this)
+            appendLine("root=\"\$(decode_b64 '${encodeBase64(root)}')\"")
+            appendLine("canonical=\"\$(realpath -e -- \"\$root\")\" || exit 21")
+            appendLine("home=\"\$(realpath -e -- \"\$HOME\")\" || exit 21")
+            appendLine("[ \"\$canonical\" = \"\$home\$(decode_b64 '${encodeBase64(root.removePrefix(TermuxContract.HomeDirectory))}')\" ] || exit 21")
+            paths.forEachIndexed { index, path ->
+                appendLine("path=\"\$(decode_b64 '${encodeBase64(path)}')\"")
+                appendLine("case \"\$path\" in \"\$root\"/*) ;; *) exit 21 ;; esac")
+                appendLine("resolved=\"\$(realpath -e -- \"\$path\" 2>/dev/null)\" || resolved=")
+                appendLine("expected=\"\$canonical/\${path#\"\$root\"/}\"")
+                appendLine("if [ \"\$resolved\" = \"\$expected\" ] && [ -f \"\$path\" ]; then emit_kv file_$index 1; fi")
+            }
+        }
+        val raw = JSONObject(bashTool.executeCommand(command))
+        val values = parseStructuredStdout(raw.optString("stdout"))
+        if (!raw.optBoolean("ok")) emptySet() else paths.indices.filter { values["file_$it"] == "1" }.toSet()
+    }
+
+    internal suspend fun copyGeneratedWorkspaceDocument(root: String, path: String, destination: java.io.File, limit: Long) =
+        withContext(Dispatchers.IO) {
+            require(limit in 1L..(48L shl 20))
+            destination.outputStream().buffered().use { output ->
+                readWorkspaceChunks(limit.toInt(), { offset, chunkSize ->
+                    readWorkspaceFileChunk(path, offset, chunkSize, limit.toInt(), root).getOrThrow()
+                }, output::write)
+            }
+        }
+
     private suspend fun readWorkspaceFileChunk(
         absolutePath: String,
         offsetBytes: Long,
         byteLimit: Int,
         maxTotalBytes: Int,
+        requiredRoot: String? = null,
     ): Result<WorkspaceFilePayload> = runCatching {
         require(offsetBytes >= 0L) { "offsetBytes must not be negative." }
         require(byteLimit > 0) { "byteLimit must be greater than 0." }
@@ -777,6 +753,7 @@ class WorkspaceFileBridge(
             offsetBytes = offsetBytes,
             byteLimit = byteLimit,
             maxTotalBytes = maxTotalBytes,
+            requiredRoot = requiredRoot,
         )
         val rawResult = JSONObject(bashTool.executeCommand(command))
         ensureBashSuccess(
@@ -785,26 +762,15 @@ class WorkspaceFileBridge(
         )
 
         val values = parseStructuredStdout(rawResult.optString("stdout"))
-        val sizeBytes = values["size_bytes"]?.toLongOrNull()
-            ?: error(
-                "Workspace read didn't report the file size. " +
-                    "stdout_bytes=${rawResult.optString("stdout").toByteArray(Charsets.UTF_8).size}; " +
-                    "stderr=${rawResult.optString("stderr").take(160)}"
-            )
-        val chunkSize = values["chunk_size"]?.toIntOrNull() ?: 0
-        val contentBase64 = values["content_b64"].orEmpty()
-        val bytes = if (contentBase64.isBlank()) {
-            ByteArray(0)
-        } else {
-            Base64.getDecoder().decode(contentBase64)
+        val sizeBytes = values["size_bytes"]?.toLongOrNull() ?: throw IncompleteWorkspaceChunk()
+        val chunkSize = values["chunk_size"]?.toIntOrNull() ?: throw IncompleteWorkspaceChunk()
+        if (chunkSize !in 0..byteLimit || !values.containsKey("content_b64")) throw IncompleteWorkspaceChunk()
+        val bytes = try {
+            Base64.getDecoder().decode(values.getValue("content_b64"))
+        } catch (_: IllegalArgumentException) {
+            throw IncompleteWorkspaceChunk()
         }
-
-        if (chunkSize > 0 && bytes.isEmpty()) {
-            error("Workspace read returned an empty data chunk.")
-        }
-        if (chunkSize != bytes.size) {
-            error("Workspace read returned ${bytes.size} bytes, expected $chunkSize.")
-        }
+        if (chunkSize != bytes.size) throw IncompleteWorkspaceChunk()
 
         WorkspaceFilePayload(
             absolutePath = absolutePath,
@@ -818,9 +784,19 @@ class WorkspaceFileBridge(
         offsetBytes: Long,
         byteLimit: Int,
         maxTotalBytes: Int,
+        requiredRoot: String? = null,
     ): String = buildString {
         appendCommonShellPreamble(this)
         appendLine("path=\"\$(decode_b64 '${encodeBase64(absolutePath)}')\"")
+        requiredRoot?.let { root ->
+            appendLine("root=\"\$(decode_b64 '${encodeBase64(root)}')\"")
+            appendLine("case \"\$path\" in \"\$root\"/*) ;; *) exit 21 ;; esac")
+            appendLine("canonical=\"\$(realpath -e -- \"\$root\")\" || exit 21")
+            appendLine("home=\"\$(realpath -e -- \"\$HOME\")\" || exit 21")
+            appendLine("[ \"\$canonical\" = \"\$home\$(decode_b64 '${encodeBase64(root.removePrefix(TermuxContract.HomeDirectory))}')\" ] || exit 21")
+            appendLine("expected=\"\$canonical/\${path#\"\$root\"/}\"")
+            appendLine("[ \"\$(realpath -e -- \"\$path\")\" = \"\$expected\" ] || exit 21")
+        }
         appendLine("offset_bytes=$offsetBytes")
         appendLine("chunk_limit=$byteLimit")
         appendLine("max_total_bytes=$maxTotalBytes")
@@ -832,6 +808,13 @@ class WorkspaceFileBridge(
         appendLine("  printf 'Path is not a file: %s\\n' \"\$path\" >&2")
         appendLine("  exit 21")
         appendLine("fi")
+        if (requiredRoot != null) {
+            // Pin the inode before reading. Recheck the open descriptor, not only the original path.
+            appendLine("exec 7< \"\$path\" || exit 21")
+            appendLine("fd=\"/proc/\$\$/fd/7\"")
+            appendLine("[ \"\$(readlink -- \"\$fd\")\" = \"\$expected\" ] && [ -f \"\$fd\" ] || exit 21")
+            appendLine("path=\"\$fd\"")
+        }
         appendLine("size_bytes=\$(wc -c < \"\$path\" | tr -d '[:space:]')")
         appendLine("if [ \"\$size_bytes\" -gt \"\$max_total_bytes\" ]; then")
         appendLine("  printf 'File is larger than %s bytes: %s\\n' \"\$max_total_bytes\" \"\$path\" >&2")

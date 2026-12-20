@@ -1,0 +1,22 @@
+<resources>
+    <string name="project_browser_new_tab">New tab</string>
+    <string name="project_browser_blank_web">Untitled page</string>
+    <string name="project_browser_close_tab">Close %1$s</string>
+    <string name="project_browser_changes">Changes</string>
+    <string name="project_browser_terminal">Terminal</string>
+    <string name="project_browser_pages">Pages</string>
+    <string name="project_browser_ask_url">Question about this webpage: %1$s</string>
+    <string name="project_browser_search_hint">Search files or enter URL</string>
+    <string name="project_browser_search_error">No matching file or valid URL.</string>
+    <string name="project_browser_open">Open</string>
+    <string name="project_browser_annotate">Annotate</string>
+    <string name="project_browser_terminal_hint">Launch a separate Alpine shell. No commands run automatically.</string>
+    <string name="project_browser_open_terminal">Open Alpine terminal</string>
+    <string name="project_browser_local_unavailable">System WebView could not display this page. You can still view its source or annotate its elements.</string>
+    <string name="project_browser_markdown_read">Reading</string>
+    <string name="project_browser_markdown_image_omitted">Image not loaded in offline preview</string>
+    <string name="project_browser_activity_unavailable">The isolated browser could not open. Try the system browser.</string>
+    <string name="project_browser_surface_unavailable">Could not embed this preview. You can still open it in the app browser.</string>
+    <string name="project_browser_surface_retry">Retry in tab</string>
+    <string name="project_web_native_connecting">Connecting tab preview…</string>
+</resources>

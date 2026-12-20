@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workspace_find_files">查找文件</string>
+    <string name="workspace_open_url">打开网址</string>
+    <string name="workspace_search_scope_chat">仅搜索当前对话的附件。</string>
+    <string name="workspace_search_scope_project">搜索对话附件和项目文件名，不搜索正文。跳过构建、依赖与 Git 目录。</string>
+    <string name="workspace_search_running">正在搜索文件夹…</string>
+    <string name="workspace_search_scanned">已搜索文件夹：%1$d</string>
+    <string name="workspace_search_limited">快速搜索范围有限，部分文件夹、条目或结果未显示。</string>
+    <string name="workspace_search_timeout">搜索超时，仅显示已找到的结果。</string>
+    <string name="workspace_search_unreadable">无法读取的文件夹：%1$d</string>
+    <string name="workspace_search_none">已搜索的范围内没有匹配名称。</string>
+    <string name="workspace_opening_hint">在聊天区左滑，或按 Ctrl + Alt + W 打开工作区。</string>
+    <string name="workspace_dismiss_opening_hint">关闭工作区提示</string>
+    <string name="workspace_web_http_status">网站响应：HTTP %1$d</string>
+    <string name="workspace_web_sign_in">此网站要求登录。隔离预览不支持登录 Cookie 或浏览器认证弹窗，请用系统浏览器打开。</string>
+    <string name="workspace_web_access_denied">网站拒绝访问。如果网站要求登录，请使用系统浏览器。</string>
+    <string name="workspace_web_not_found">网站找不到此页面，请检查地址。</string>
+    <string name="workspace_web_rate_limit">网站限制了请求频率，请稍后再试。</string>
+    <string name="workspace_web_server_error">网站报告服务器错误，请稍后再试。</string>
+    <string name="workspace_web_dns">找不到主机，请检查地址拼写和当前网络。</string>
+    <string name="workspace_web_timeout">网站未在规定时间内响应，请检查网络或重试。</string>
+    <string name="workspace_web_connection">无法连接到主机，请确认服务器可访问且端口正确。</string>
+    <string name="workspace_web_cookie_limits">隔离预览不使用 Cookie。需要登录的网站请在系统浏览器中打开。</string>
+    <string name="workspace_web_picker_provider">系统 WebView 不支持隔离点选，可尝试静态批注。</string>
+    <string name="workspace_web_picker_page">此页面暂不可实时点选，可尝试静态批注。</string>
+    <string name="workspace_search_attachment_limit">仅显示前 6 个匹配附件。</string>
+    <string name="workspace_web_picker_compatible">兼容点选 · 点击页面元素添加批注</string>
+    <string name="workspace_web_picker_enable_js">此 WebView 的兼容点选需要网页 JS。可在菜单开启，或使用静态批注。</string>
+</resources>

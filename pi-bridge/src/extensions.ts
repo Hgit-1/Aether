@@ -176,10 +176,11 @@ function extensionEntriesInRoot(root: string): string[] {
 export function discoverAetherExtensionPaths(
   cwd: string,
   configuredPaths: string[] = [],
+  includeProject = true,
 ): string[] {
   const roots = [
     path.join(os.homedir(), ".pi", "agent", "extensions"),
-    path.join(cwd, ".pi", "extensions"),
+    ...(includeProject ? [path.join(cwd, ".pi", "extensions")] : []),
     path.join(os.homedir(), ".aether", "extensions"),
   ];
   const discovered = [

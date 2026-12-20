@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="project_web_bad_address">请输入有效且不含登录信息的 HTTP 或 HTTPS 网址。</string>
+    <string name="project_web_empty">输入网址即可打开只读网页预览。</string>
+    <string name="project_web_isolation">此设备不支持隔离的应用内网页预览。</string>
+    <string name="project_web_open_external">在浏览器中打开</string>
+    <string name="project_web_browser_unavailable">无法用设备上的浏览器打开此地址。</string>
+    <string name="project_web_start_failed">无法启动隔离网页预览。</string>
+    <string name="project_web_load_failed">无法在预览中加载此网页。</string>
+    <string name="project_web_auth_blocked">此预览不支持网页登录。</string>
+    <string name="project_web_renderer_closed">网页预览已关闭，请重新加载后再试。</string>
+    <string name="project_web_address">网址</string>
+    <string name="project_web_go">打开网址</string>
+    <string name="project_web_back">上一网页</string>
+    <string name="project_web_forward">下一网页</string>
+    <string name="project_web_reload">重新加载网页</string>
+    <string name="project_web_more">更多浏览器操作</string>
+    <string name="project_web_ask">询问此网页</string>
+    <string name="project_web_open_in_app">应用内打开</string>
+    <string name="project_web_isolation_secondary">此设备使用 Aether 内的独立网页窗口。返回后保留此标签。</string>
+    <string name="project_web_error_heading">网页暂时无法预览</string>
+    <string name="project_web_retry">重试</string>
+    <string name="project_web_tls_failed">无法建立安全的 HTTPS 连接。</string>
+    <string name="project_web_http_failed">网站返回了 HTTP 错误。</string>
+    <string name="project_web_use_http">改用 HTTP</string>
+    <string name="project_web_scripts_enable">启用 JavaScript</string>
+    <string name="project_web_scripts_warning">启用后，这个网站可以在隔离标签页里运行脚本。离开网站或关闭预览后会恢复关闭。Cookie、本地文件访问和实时点选仍关闭。请只对信任的网站启用。</string>
+    <string name="project_web_scripts_picker_unavailable">运行 JavaScript 时不能实时点选元素。可以使用静态批注，或关闭 JavaScript。</string>
+    <string name="project_web_scripts_disable">关闭 JavaScript</string>
+    <string name="project_web_open_separate_window">在 Aether 独立窗口打开</string>
+</resources>

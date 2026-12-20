@@ -25,6 +25,9 @@ import com.zhousl.aether.data.phoneUseAuthorizationMethod
 import com.zhousl.aether.data.AgentModeDisplayOrientation
 import com.zhousl.aether.data.AgentModeAuthorizationMethod
 import com.zhousl.aether.data.AgentWorkspaceMode
+import com.zhousl.aether.data.isAndroidProjectChat
+import com.zhousl.aether.data.projectTurnRuntime
+import com.zhousl.aether.data.requireAndroidProjectRoot
 import com.zhousl.aether.data.AlpineEnvironmentVariable
 import com.zhousl.aether.data.AppLanguage
 import com.zhousl.aether.data.AppSettings
@@ -125,6 +128,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -175,6 +180,8 @@ class AetherViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
     private val runtime = application.aetherRuntime
+    private val projectHeaderDrafts = ProjectHeaderDrafts()
+    private val projectChatOpenMutex = Mutex()
     private val diagnosticLogger = runtime.diagnosticLogger
     private val settingsRepository = runtime.settingsRepository
     private val modKernel = runtime.modKernel
@@ -970,6 +977,7 @@ class AetherViewModel(
 
     fun resetAlpineRuntime() {
         viewModelScope.launch {
+            workspaceTerminalSessions.closeAll()
             val setupState = withContext(Dispatchers.IO) {
                 runtime.alpineChromeController.stop()
                 runtime.alpineRuntime.reset()
@@ -1078,6 +1086,29 @@ class AetherViewModel(
             emitTransientMessage(UiText.Raw(installState.detail.ifBlank { "Alpine package profile updated." }))
         }
     }
+
+    internal val workspaceTerminalSessions = WorkspaceTerminalSessions()
+
+    internal suspend fun createWorkspaceTermuxTerminalLaunchSpec(): Result<AlpineTerminalLaunchSpec> =
+        try {
+            Result.success(com.zhousl.aether.termux.openTermuxInlineTerminal(getApplication(), bashTool))
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            Result.failure(failure)
+        }
+
+    internal suspend fun createWorkspaceAlpineTerminalLaunchSpec(sessionId: String, projectRoot: String?): Result<AlpineTerminalLaunchSpec> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val alpine = runtime.alpineRuntime
+                // A deleted/missing project binding throws, and a bound chat cannot substitute
+                // the ordinary workspace picker's folder or its unscoped /workspace default.
+                val boundRoot = runtime.chatRepository.androidProjectChatBindings.workspaceFor(sessionId)
+                val terminalRoot = workspaceTerminalRoot(boundRoot, projectRoot, alpine.workspaceRoot)
+                alpine.createTerminalLaunchSpec(terminalRoot)
+            }
+        }
 
     suspend fun createAlpineTerminalLaunchSpec(): Result<AlpineTerminalLaunchSpec> =
         withContext(Dispatchers.IO) {
@@ -1588,10 +1619,47 @@ class AetherViewModel(
     }
 
 
-    fun appendDraftAttachments(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    fun appendDraftAttachments(uris: List<Uri>) = appendDraftAttachments(uris, null, {})
 
-        val targetSessionId = ensureDraftWorkspaceId()
+    internal fun reserveComposerCameraTarget(): ComposerCameraTarget =
+        ComposerCameraTarget(ensureDraftWorkspaceId(), _uiState.value.editingMessageId)
+
+    private fun currentComposerCameraTarget(current: AetherUiState): ComposerCameraTarget? {
+        val workspaceId = current.editingSessionId ?: if (current.currentSessionId == DraftSessionId) {
+            current.draftWorkspaceId
+        } else current.currentSessionId
+        return workspaceId?.let { ComposerCameraTarget(it, current.editingMessageId) }
+    }
+
+    internal fun appendComposerCameraAttachment(uri: Uri, target: ComposerCameraTarget, onRejected: () -> Unit) =
+        appendDraftAttachments(listOf(uri), target, onRejected)
+
+    internal fun appendWebAnnotationDraft(text: String, screenshots: List<Uri>, target: ComposerCameraTarget) {
+        if (text.isBlank()) return
+        fun addText() {
+            _uiState.update { state ->
+                if (!composerCameraTargetMatches(target, currentComposerCameraTarget(state))) state
+                else state.copy(draftInput = joinWebAnnotationDraft(state.draftInput, text))
+            }
+        }
+        if (screenshots.isEmpty()) addText()
+        else appendDraftAttachments(screenshots, target, ::addText, draftNote = text)
+    }
+
+    private fun appendDraftAttachments(
+        uris: List<Uri>, expectedTarget: ComposerCameraTarget?, onRejected: () -> Unit, draftNote: String? = null,
+    ) {
+        if (uris.isEmpty()) return
+        val snapshot = _uiState.value
+        // Picker imports begun in a project chat cannot append to the next chat while metadata is read.
+        val guardedTarget = expectedTarget ?: if (isAndroidProjectChat(snapshot.currentSessionId)) {
+            currentComposerCameraTarget(snapshot)
+        } else null
+        if (guardedTarget != null && !composerCameraTargetMatches(guardedTarget, currentComposerCameraTarget(_uiState.value))) {
+            onRejected()
+            return
+        }
+        val targetSessionId = guardedTarget?.workspaceId ?: ensureDraftWorkspaceId()
 
         viewModelScope.launch {
             val pendingAttachments = withContext(Dispatchers.IO) {
@@ -1600,10 +1668,17 @@ class AetherViewModel(
                     .distinctBy { it.uri }
                     .toList()
             }
-            if (pendingAttachments.isEmpty()) return@launch
+            if (pendingAttachments.isEmpty()) {
+                if (expectedTarget != null) onRejected()
+                return@launch
+            }
 
             var attachmentsToImport = emptyList<ChatAttachment>()
             _uiState.update { current ->
+                if (guardedTarget != null && !composerCameraTargetMatches(guardedTarget, currentComposerCameraTarget(current))) {
+                    attachmentsToImport = emptyList()
+                    return@update current
+                }
                 val newAttachments = pendingAttachments.filterNot { candidate ->
                     current.draftAttachments.any { existing -> existing.uri == candidate.uri }
                 }
@@ -1612,11 +1687,16 @@ class AetherViewModel(
                     current
                 } else {
                     current.copy(
-                        draftAttachments = current.draftAttachments + newAttachments
+                        draftAttachments = current.draftAttachments + newAttachments,
+                        draftInput = draftNote?.let { joinWebAnnotationDraft(current.draftInput, it) } ?: current.draftInput,
                     )
                 }
             }
 
+            if (expectedTarget != null && attachmentsToImport.isEmpty()) {
+                onRejected()
+                return@launch
+            }
             attachmentsToImport.forEach { attachment ->
                 launch(Dispatchers.IO) {
                     importDraftAttachmentToWorkspace(
@@ -1672,7 +1752,21 @@ class AetherViewModel(
         }
     }
 
-    fun startNewChat() {
+    fun startNewChat() = startNewChatInternal()
+
+    internal fun startNewChatFromProjectHeader(sourceChatId: String, onBlocked: () -> Unit) =
+        startNewChatInternal(sourceChatId, onBlocked)
+
+    private fun preserveProjectHeaderDraft(sourceChatId: String, onBlocked: () -> Unit): Boolean {
+        val snapshot = _uiState.value
+        if (snapshot.currentSessionId != sourceChatId || !isAndroidProjectChat(sourceChatId)) return false
+        return projectHeaderDrafts.stash(sourceChatId, snapshot).also { if (!it) onBlocked() }
+    }
+
+    private fun startNewChatInternal(sourceChatId: String? = null, onBlocked: () -> Unit = {}) {
+        fun open(selectedSkillIds: List<String>) {
+            if (sourceChatId == null || preserveProjectHeaderDraft(sourceChatId, onBlocked)) startNewChatNow(selectedSkillIds)
+        }
         val snapshot = _uiState.value
         val defaultSkillIds = enabledDefaultSkillIds(snapshot)
         val operation = "chat.new"
@@ -1680,7 +1774,7 @@ class AetherViewModel(
             !modKernel.operations.hasInterceptors(operation) &&
             "operation:$operation" !in aetherAppExtensionManager.state.value.snapshot.eventNames
         ) {
-            startNewChatNow(defaultSkillIds)
+            open(defaultSkillIds)
             return
         }
         viewModelScope.launch {
@@ -1698,7 +1792,7 @@ class AetherViewModel(
                 defaultSkillIds
             }
             withContext(Dispatchers.Main.immediate) {
-                startNewChatNow(selectedSkillIds)
+                open(selectedSkillIds)
             }
         }
     }
@@ -1807,10 +1901,69 @@ class AetherViewModel(
             ?: resolveDefaultChatModelKey(state.settings, state.providerConfigs)
     }
 
+    /**
+     * Open the dedicated conversation for an explicit local Alpine folder.
+     * Persist the binding before making the session available to the composer.
+     */
+    suspend fun openProjectChat(
+        projectRoot: String,
+        title: String,
+        forceNew: Boolean = false,
+        sourceHeaderChatId: String? = null,
+        onDraftBlocked: () -> Unit = {},
+    ): String = projectChatOpenMutex.withLock {
+        withContext(Dispatchers.Main.immediate) {
+            chatStateStore.flush()
+            val bindings = runtime.chatRepository.androidProjectChatBindings
+            val canonicalRoot = withContext(Dispatchers.IO) {
+                runtime.runtimeRouter.requireAndroidProjectRoot(projectRoot)
+            }
+            val existingIds = chatStateStore.state.value.sessions.map { it.id }
+            val existingId = if (forceNew) null else withContext(Dispatchers.IO) {
+                bindings.sessionIdFor(canonicalRoot)?.takeIf { it in existingIds }
+                    ?: existingIds.firstOrNull { bindings.knownWorkspaceFor(it) == canonicalRoot }
+            }
+            if (existingId != null) {
+                if (_uiState.value.currentSessionId != existingId) selectSession(existingId)
+                return@withContext existingId
+            }
+            if (sourceHeaderChatId != null && !preserveProjectHeaderDraft(sourceHeaderChatId, onDraftBlocked)) {
+                return@withContext sourceHeaderChatId
+            }
+            val id = withContext(Dispatchers.IO) { bindings.reserveNewSession(canonicalRoot) }
+            val session = ChatSession(
+                id = id,
+                title = title.trim().ifBlank { canonicalRoot.substringAfterLast('/') }.take(120),
+                preview = "",
+                hasCustomTitle = true,
+                selectedModelKey = currentConversationModelKey(_uiState.value),
+                messages = emptyList(),
+            )
+            // Flush before selecting so the selection job can find the session in either store.
+            persistSessionSnapshotAndFlush(session, moveToFront = true)
+            if (sourceHeaderChatId == null || preserveProjectHeaderDraft(sourceHeaderChatId, onDraftBlocked)) {
+                selectSession(id)
+            }
+            id
+        }
+    }
+
+    /** Read the folder badge; execution separately rejects missing or invalid bindings. */
+    suspend fun projectRootForChat(sessionId: String): String? = withContext(Dispatchers.IO) {
+        runtime.chatRepository.androidProjectChatBindings.knownWorkspaceFor(sessionId)
+    }
+
+    internal suspend fun projectRootsForChats(sessionIds: List<String>): Map<String, String> =
+        withContext(Dispatchers.IO) {
+            val bindings = runtime.chatRepository.androidProjectChatBindings
+            sessionIds.mapNotNull { id -> bindings.knownWorkspaceFor(id)?.let { id to it } }.toMap()
+        }
+
     fun selectSession(sessionId: String) {
         selectSessionJob?.cancel()
+        val restoreDraft = projectHeaderDrafts.claim(sessionId)
         _uiState.update { current ->
-            current.copy(
+            val selected = current.copy(
                 currentScreen = AppScreen.Chat,
                 sessions = current.sessions.withMessagesOnlyForSession(sessionId),
                 currentSessionId = sessionId,
@@ -1827,6 +1980,7 @@ class AetherViewModel(
                 unviewedCompletedSessionIds = current.unviewedCompletedSessionIds - sessionId,
                 showStarterPromptHint = false,
             )
+            restoreDraft?.invoke(selected) ?: selected
         }
         selectSessionJob = viewModelScope.launch {
             val loadedSession = if (sessionId == DraftSessionId) {
@@ -3569,6 +3723,18 @@ class AetherViewModel(
         submitCurrentMessage(SessionFollowUpMode.Queue)
     }
 
+    internal fun resumeInterruptedTurn(sessionId: String, responseId: String) {
+        val text = getApplication<Application>().getString(R.string.operation_resume_instruction)
+        submitCurrentMessage(SessionFollowUpMode.Queue, InterruptedTurnSubmission(sessionId, responseId, text))
+    }
+
+    private fun isResumeCurrent(snapshot: AetherUiState, resume: InterruptedTurnSubmission): Boolean =
+        snapshot.currentSessionId == resume.sessionId &&
+            snapshot.editingSessionId == null &&
+            !sessionExecutionManager.isSessionRunning(resume.sessionId) &&
+            snapshot.sessions.firstOrNull { it.id == resume.sessionId }?.messages
+                ?.activeInterruptedResponseId() == resume.responseId
+
     fun setDeveloperTermuxReadyOverride(isReady: Boolean) {
         _uiState.update { current ->
             current.copy(developerTermuxReadyOverride = isReady)
@@ -3584,6 +3750,7 @@ class AetherViewModel(
     }
 
     override fun onCleared() {
+        workspaceTerminalSessions.closeAll()
         coreServiceReleases.forEach { it() }
         coreServiceReleases.clear()
         super.onCleared()
@@ -4202,26 +4369,30 @@ class AetherViewModel(
 
     private fun submitCurrentMessage(
         runningFollowUpMode: SessionFollowUpMode,
+        resume: InterruptedTurnSubmission? = null,
     ) {
         if (com.zhousl.aether.BuildConfig.SHOWCASE_MODE) {
             replayShowcase()
             return
         }
         val snapshot = _uiState.value
+        if (resume != null && !isResumeCurrent(snapshot, resume)) return
+        val submittedText = resume?.text ?: snapshot.draftInput
+        val submittedAttachments = if (resume == null) snapshot.draftAttachments else emptyList()
         if ("before_send" !in aetherAppExtensionManager.state.value.snapshot.eventNames) {
-            submitCurrentMessageNow(runningFollowUpMode)
+            submitCurrentMessageNow(runningFollowUpMode, resume)
             return
         }
         if (extensionSendHookJob?.isActive == true) return
         extensionSendHookJob = viewModelScope.launch {
             val eventData = JSONObject().apply {
-                put("text", snapshot.draftInput)
+                put("text", submittedText)
                 put("mode", runningFollowUpMode.name.lowercase())
                 put("session_id", snapshot.currentSessionId)
                 put(
                     "attachments",
                     JSONArray().apply {
-                        snapshot.draftAttachments.forEach { attachment ->
+                        submittedAttachments.forEach { attachment ->
                             put(
                                 JSONObject().apply {
                                     put("id", attachment.id)
@@ -4245,25 +4416,31 @@ class AetherViewModel(
                 }
                 return@launch
             }
-            val transformedText = eventResult?.payload?.optString("text", snapshot.draftInput)
-                ?: snapshot.draftInput
-            if (transformedText != _uiState.value.draftInput) {
-                _uiState.update { current -> current.copy(draftInput = transformedText) }
+            val transformedText = eventResult?.payload?.optString("text", submittedText)
+                ?: submittedText
+            if (resume != null) {
+                submitCurrentMessageNow(runningFollowUpMode, resume.copy(text = transformedText))
+            } else {
+                if (transformedText != _uiState.value.draftInput) {
+                    _uiState.update { current -> current.copy(draftInput = transformedText) }
+                }
+                submitCurrentMessageNow(runningFollowUpMode)
             }
-            submitCurrentMessageNow(runningFollowUpMode)
         }
     }
 
     private fun submitCurrentMessageNow(
         runningFollowUpMode: SessionFollowUpMode,
+        resume: InterruptedTurnSubmission? = null,
     ) {
         val snapshot = _uiState.value
-        val content = snapshot.draftInput.trim()
-        val attachments = snapshot.draftAttachments
+        if (resume != null && !isResumeCurrent(snapshot, resume)) return
+        val content = (resume?.text ?: snapshot.draftInput).trim()
+        val attachments = if (resume == null) snapshot.draftAttachments else emptyList()
 
         if (content.isEmpty() && attachments.isEmpty()) return
         if (attachments.any { it.workspaceState != AttachmentWorkspaceState.Ready }) return
-        if (isCompactCommand(content)) {
+        if (resume == null && isCompactCommand(content)) {
             compactCurrentSession(snapshot)
             return
         }
@@ -4289,6 +4466,7 @@ class AetherViewModel(
         }
 
         if (sessionExecutionManager.isSessionRunning(targetSessionId)) {
+            if (resume != null) return
             if (!sessionExecutionManager.submitFollowUp(targetSessionId, userMessage, runningFollowUpMode)) {
                 emitTransientMessage(uiString(R.string.message_session_no_longer_running))
                 return
@@ -4442,6 +4620,12 @@ class AetherViewModel(
                 providerConfigs = current.providerConfigs,
             )
 
+            if (resume != null) return@update current.copy(
+                sessions = updatedSessions,
+                currentSessionId = targetSessionId,
+                currentScreen = AppScreen.Chat,
+                showStarterPromptHint = false,
+            )
             current.copy(
                 sessions = updatedSessions,
                 currentSessionId = targetSessionId,
@@ -4472,7 +4656,7 @@ class AetherViewModel(
             request = turnRequest,
             attachments = attachments,
             isEdit = snapshot.editingSessionId != null,
-            submissionType = "new_turn",
+            submissionType = if (resume == null) "new_turn" else "resume",
         )
         if (shouldGenerateSessionTitle) {
             generateSessionTitle(
@@ -4489,7 +4673,7 @@ class AetherViewModel(
                     .put("session_id", targetSessionId)
                     .put("message_id", userMessage.id)
                     .put("text", userMessage.text)
-                    .put("mode", "new_turn"),
+                    .put("mode", if (resume == null) "new_turn" else "resume"),
                 context = buildAetherExtensionHostState(_uiState.value),
             )
         }
@@ -4563,6 +4747,7 @@ class AetherViewModel(
             attachmentId = attachment.id,
             displayName = attachment.name,
             mode = _uiState.value.settings.agentWorkspaceMode,
+            requiredRuntimeId = LocalRuntimeId.Alpine.takeIf { isAndroidProjectChat(sessionId) },
             onProgress = { progress ->
                 _uiState.update { current ->
                     val attachmentIndex = current.draftAttachments.indexOfFirst { it.id == attachment.id }
@@ -5567,6 +5752,14 @@ class AetherViewModel(
             try {
                 val metadata = runtime.chatRepository.getAgentSessionMetadata(sessionId)
                 val settings = snapshot.settings
+                val projectRoot = withContext(Dispatchers.IO) {
+                    runtime.chatRepository.androidProjectChatBindings.workspaceFor(sessionId)
+                        ?.let(runtime.runtimeRouter::requireAndroidProjectRoot)
+                }
+                val runtimeId = projectTurnRuntime(
+                    projectRoot = projectRoot,
+                    persistedRuntime = metadata?.runtime,
+                )
                 val termuxWorkspaceDirectory = workspaceFileBridge.workspaceDirectory(
                     sessionId,
                     settings.agentWorkspaceMode,
@@ -5575,9 +5768,13 @@ class AetherViewModel(
                     sessionId = sessionId,
                     sessionPayload = JSONObject().apply {
                         put("session_file", metadata?.jsonlPath.orEmpty())
-                        put("workspace_directory", runtime.runtimeRouter.alpineWorkspaceDirectory())
+                        put("workspace_directory", projectRoot ?: runtime.runtimeRouter.alpineWorkspaceDirectory())
                         put("termux_workspace_directory", termuxWorkspaceDirectory)
-                        put("runtime", metadata?.runtime ?: settings.defaultRuntimeId?.storageValue.orEmpty())
+                        put("runtime", runtimeId?.storageValue ?: metadata?.runtime ?: settings.defaultRuntimeId?.storageValue.orEmpty())
+                        if (projectRoot != null) {
+                            put("workspace_trusted", false)
+                            put("project_workspace_pinned", true)
+                        }
                         put("platform", "android")
                         put("model_config", settings.toCatalogPiModelConfig().toJson())
                         put("system_prompt", "")

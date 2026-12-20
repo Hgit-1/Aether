@@ -1,0 +1,9 @@
+<resources>
+    <string name="chat_models_open_search">Search models</string>
+    <string name="chat_models_close_search">Close model search</string>
+    <string name="chat_models_no_matches">No matching models</string>
+    <string name="chat_models_source_api_key">API key</string>
+    <string name="chat_models_source_oauth">OAuth account</string>
+    <string name="chat_models_source_ambient">Environment</string>
+    <string name="chat_models_source_profile">Profile %1$d</string>
+</resources>

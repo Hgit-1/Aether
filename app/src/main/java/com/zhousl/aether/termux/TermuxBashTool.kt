@@ -600,12 +600,27 @@ class TermuxBashTool(
         )
     }
 
+    internal suspend fun startInlineTerminalHelper(port: Int, token: ByteArray, helper: String): String {
+        if (!isTermuxInstalled() || !hasRunCommandPermission()) return "{}"
+        require(port in 1..65_535 && token.size == 32)
+        val secret = token.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val python = "${TermuxContract.PrefixDirectory}/bin/python"
+        val command = "if [ ! -x '$python' ]; then printf 'AETHER_TERMUX_PYTHON_MISSING\n' >&2; exit 73; fi\n" +
+            "exec '$python' -I -c '${escapeForSingleQuoted(helper)}' '$port' '$secret'"
+        // Do not expose the ephemeral proof secret in Termux dispatch logs or reported command metadata.
+        return dispatchCommandToTermuxService(
+            command, TermuxContract.HomeDirectory, null, System.currentTimeMillis(), redactCommand = true,
+        )
+    }
+
     private suspend fun dispatchCommandToTermuxService(
         command: String,
         workingDirectory: String,
         awaitTimeoutMillis: Long?,
         startedAt: Long,
+        redactCommand: Boolean = false,
     ): String {
+        val reported = if (redactCommand) "[Termux terminal]" else command
         val executionId = TermuxPendingResults.nextExecutionId()
         val deferred = TermuxPendingResults.register(executionId)
         val appContext = context.applicationContext
@@ -636,10 +651,11 @@ class TermuxBashTool(
             putExtra(TermuxContract.RunCommandWorkdirExtra, workingDirectory)
             putExtra(TermuxContract.RunCommandBackgroundExtra, true)
             putExtra(TermuxContract.RunCommandPendingIntentExtra, pendingIntent)
-            putExtra(TermuxContract.RunCommandLabelExtra, "Aether bash")
+            putExtra(TermuxContract.RunCommandLabelExtra, if (redactCommand) "Aether Termux terminal" else "Aether bash")
             putExtra(
                 TermuxContract.RunCommandDescriptionExtra,
-                "Runs a bash command requested by the Aether Android agent.",
+                if (redactCommand) "Opens the Termux shell requested by the user in Aether."
+                else "Runs a bash command requested by the Aether Android agent.",
             )
         }
 
@@ -649,10 +665,10 @@ class TermuxBashTool(
                 TermuxPendingResults.remove(executionId)
                 logTermux(
                     "dispatch rejected duration_ms=${System.currentTimeMillis() - startedAt} " +
-                        "command=${summarizeCommand(command)}",
+                        "command=${summarizeCommand(reported)}",
                 )
                 buildSetupErrorResult(
-                    command = command,
+                    command = reported,
                     workingDirectory = workingDirectory,
                     message = "Termux rejected the RUN_COMMAND request.",
                     hint = "Paste the Aether Termux setup command inside Termux to enable allow-external-apps.",
@@ -666,10 +682,10 @@ class TermuxBashTool(
                             TermuxPendingResults.remove(executionId)
                             logTermux(
                                 "dispatch timeout duration_ms=${System.currentTimeMillis() - startedAt} " +
-                                    "command=${summarizeCommand(command)}",
+                                    "command=${summarizeCommand(reported)}",
                             )
                             return buildSetupErrorResult(
-                                command = command,
+                                command = reported,
                                 workingDirectory = workingDirectory,
                                 message = "Timed out waiting for Termux to reply.",
                                 hint = "Open Termux once, paste the Aether Termux setup command, then refresh.",
@@ -679,10 +695,10 @@ class TermuxBashTool(
                 logTermux(
                     "dispatch result duration_ms=${System.currentTimeMillis() - startedAt} " +
                         "exit_code=${result.exitCode} err=${result.err} " +
-                        "command=${summarizeCommand(command)}",
+                        "command=${summarizeCommand(reported)}",
                 )
                 buildCommandResult(
-                    command = command,
+                    command = reported,
                     workingDirectory = workingDirectory,
                     durationMillis = System.currentTimeMillis() - startedAt,
                     result = result,
@@ -692,17 +708,17 @@ class TermuxBashTool(
             TermuxPendingResults.remove(executionId)
             logTermux(
                 "dispatch cancelled duration_ms=${System.currentTimeMillis() - startedAt} " +
-                    "command=${summarizeCommand(command)}",
+                    "command=${summarizeCommand(reported)}",
             )
             throw cancellationException
         } catch (throwable: Throwable) {
             TermuxPendingResults.remove(executionId)
             logTermux(
                 "dispatch failure duration_ms=${System.currentTimeMillis() - startedAt} " +
-                    "message=${throwable.message.orEmpty()} command=${summarizeCommand(command)}",
+                    "message=${throwable.message.orEmpty()} command=${summarizeCommand(reported)}",
             )
             buildSetupErrorResult(
-                command = command,
+                command = reported,
                 workingDirectory = workingDirectory,
                 message = throwable.message ?: "Failed to dispatch command to Termux.",
                 hint = "Check Termux permission, allow-external-apps, and battery restrictions.",

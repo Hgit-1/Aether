@@ -36,7 +36,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
@@ -100,6 +106,19 @@ enum class SharedConversationIndicator {
     UnviewedComplete,
 }
 
+data class SharedDrawerProject(val id: String, val title: String, val chatIds: Set<String>)
+
+data class SharedDrawerProjectSection(
+    val projects: List<SharedDrawerProject>,
+    val title: String,
+    val ordinaryTitle: String,
+    val addLabel: String,
+    val newChatLabel: String,
+    val enabled: Boolean,
+    val onAdd: () -> Unit,
+    val onNewChat: (String) -> Unit,
+)
+
 private val SharedDrawerOverlayFadeHeight = 18.dp
 
 @Composable
@@ -118,9 +137,11 @@ fun AetherConversationDrawer(
     extraContent: @Composable ((dismissSearch: () -> Unit) -> Unit) = {},
     headerContent: @Composable () -> Unit = {},
     footerContent: @Composable () -> Unit = {},
+    projectSection: SharedDrawerProjectSection? = null,
 ) {
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var collapsedProjects by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var overlayHeightPx by remember { mutableIntStateOf(0) }
     var footerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -131,6 +152,11 @@ fun AetherConversationDrawer(
     val filteredSessions = remember(sessions, searchQuery) {
         val query = searchQuery.trim().lowercase()
         if (query.isBlank()) sessions else sessions.filter { it.title.lowercase().contains(query) }
+    }
+    val projects = projectSection?.projects.orEmpty()
+    val projectChatIds = remember(projects) { projects.flatMap { it.chatIds }.toSet() }
+    val ordinarySessions = remember(filteredSessions, projectChatIds) {
+        filteredSessions.filterNot { it.id in projectChatIds }
     }
     val dismissSearch = {
         searchExpanded = false
@@ -146,7 +172,7 @@ fun AetherConversationDrawer(
         },
     ) {
         Box(modifier = Modifier.fillMaxSize().padding(bottom = 18.dp)) {
-            if (filteredSessions.isEmpty()) {
+            if (filteredSessions.isEmpty() && projectSection == null) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -184,7 +210,81 @@ fun AetherConversationDrawer(
                     ),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    items(filteredSessions, key = { it.id }) { session ->
+                    if (projectSection != null) {
+                        item(key = "aether-project-heading") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(projectSection.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                IconButton(onClick = projectSection.onAdd, enabled = projectSection.enabled) {
+                                    Icon(Icons.Rounded.Add, projectSection.addLabel)
+                                }
+                            }
+                        }
+                        val query = searchQuery.trim()
+                        for (project in projects) {
+                            val titleMatch = query.isNotEmpty() && project.title.contains(query, ignoreCase = true)
+                            val children = (if (titleMatch) sessions else filteredSessions)
+                                .filter { it.id in project.chatIds }
+                            if (query.isNotEmpty() && !titleMatch && children.isEmpty()) continue
+                            val expanded = query.isNotEmpty() || project.id !in collapsedProjects
+                            item(key = "aether-project:${project.id}") {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable {
+                                            if (query.isBlank()) {
+                                                collapsedProjects = ArrayList(
+                                                    if (expanded) collapsedProjects + project.id
+                                                    else collapsedProjects - project.id,
+                                                )
+                                            }
+                                        }.padding(horizontal = 8.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            null, Modifier.size(16.dp), tint = AetherOnSurfaceVariant,
+                                        )
+                                        Icon(Icons.Rounded.Folder, null, Modifier.size(20.dp), tint = AetherOnSurfaceVariant)
+                                        Text(project.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(
+                                        enabled = projectSection.enabled,
+                                        onClick = {
+                                            collapsedProjects = ArrayList(collapsedProjects - project.id)
+                                            dismissSearch()
+                                            projectSection.onNewChat(project.id)
+                                        },
+                                    ) {
+                                        Icon(LucideIcons.SquarePen, projectSection.newChatLabel + ": " + project.title,
+                                            Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            if (expanded) items(children, key = { "aether-project-chat:${it.id}" }) { session ->
+                                Box(Modifier.padding(start = 26.dp)) {
+                                    SharedDrawerSessionRow(
+                                        session = session,
+                                        selected = session.id == selectedSessionId,
+                                        onClick = { dismissSearch(); onSessionSelected(session.id) },
+                                        onRename = { onRenameSession(session.id, it) },
+                                        onExport = { onExportSession(session.id) },
+                                        onDelete = { onDeleteSession(session.id) },
+                                    )
+                                }
+                            }
+                        }
+                        if (ordinarySessions.isNotEmpty()) item(key = "aether-ordinary-heading") {
+                            Text(
+                                projectSection.ordinaryTitle,
+                                Modifier.padding(start = 9.dp, top = 12.dp, bottom = 4.dp),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                    }
+                    items(ordinarySessions, key = { it.id }) { session ->
                         SharedDrawerSessionRow(
                             session = session,
                             selected = session.id == selectedSessionId,

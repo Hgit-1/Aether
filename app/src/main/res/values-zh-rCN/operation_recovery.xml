@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="operation_recovery_interrupted">先前有工具操作中断，结果未知，未自动重跑。</string>
+    <string name="operation_resume_paused">任务已暂停。</string>
+    <string name="operation_resume_task_not_finished">本轮任务未完成。</string>
+    <string name="operation_resume_instruction">继续上一轮未完成的任务。根据当前状态和已有结果接着做，不要重跑原请求，也不要重复已经生效的操作。</string>
+</resources>

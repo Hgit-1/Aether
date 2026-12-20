@@ -1,0 +1,10 @@
+<resources>
+    <string name="chat_voice_unavailable">No system speech input is available</string>
+    <string name="chat_quota_five_hours">5h quota: %1$d%% remaining</string>
+    <string name="chat_quota_pace_summary">Usage pace: %1$s</string>
+    <string name="chat_quota_pace_normal">Normal</string>
+    <string name="chat_quota_pace_fast">Fast</string>
+    <string name="chat_quota_pace_too_fast">Too fast</string>
+    <string name="chat_quota_pace_exhausted">Quota exhausted</string>
+    <string name="chat_quota_close">Close quota details</string>
+</resources>

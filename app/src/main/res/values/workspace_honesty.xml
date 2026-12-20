@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workspace_find_files">Find files</string>
+    <string name="workspace_open_url">Open URL</string>
+    <string name="workspace_search_scope_chat">Searches files attached to this conversation.</string>
+    <string name="workspace_search_scope_project">Searches attachment and project file names, not contents. Excludes build, vendor, and Git directories.</string>
+    <string name="workspace_search_running">Searching folders…</string>
+    <string name="workspace_search_scanned">Folders searched: %1$d</string>
+    <string name="workspace_search_limited">Limited preview. Not all folders, entries, or matches are shown.</string>
+    <string name="workspace_search_timeout">Search timed out. Showing results found so far.</string>
+    <string name="workspace_search_unreadable">Folders that could not be read: %1$d</string>
+    <string name="workspace_search_none">No matching names in the searched scope.</string>
+    <string name="workspace_opening_hint">Swipe left in chat or press Ctrl + Alt + W to open the workspace.</string>
+    <string name="workspace_dismiss_opening_hint">Dismiss workspace hint</string>
+    <string name="workspace_web_http_status">Website response: HTTP %1$d</string>
+    <string name="workspace_web_sign_in">This site requires sign-in. The isolated preview does not support login cookies or browser sign-in prompts. Open it in your system browser.</string>
+    <string name="workspace_web_access_denied">The website refused access. If it requires sign-in, use your system browser.</string>
+    <string name="workspace_web_not_found">The website could not find this page. Check its address.</string>
+    <string name="workspace_web_rate_limit">The website is rate limiting requests. Try again later.</string>
+    <string name="workspace_web_server_error">The website reported a server error. Try again later.</string>
+    <string name="workspace_web_dns">The host could not be found. Check its spelling and whether you are on the right network.</string>
+    <string name="workspace_web_timeout">The website did not respond in time. Check your network or retry.</string>
+    <string name="workspace_web_connection">Could not connect to the host. Check that the server is reachable and the port is correct.</string>
+    <string name="workspace_web_cookie_limits">The isolated preview does not use cookies. Use the system browser for sites that require sign-in.</string>
+    <string name="workspace_web_picker_provider">This system WebView cannot isolate element selection. Try static annotation.</string>
+    <string name="workspace_web_picker_page">Live selection is not ready for this page. Try static annotation.</string>
+    <string name="workspace_search_attachment_limit">Showing the first 6 matching attachments.</string>
+    <string name="workspace_web_picker_compatible">Compatibility mode · Tap a page element to annotate.</string>
+    <string name="workspace_web_picker_enable_js">Live selection on this WebView needs site JavaScript. Enable it in the menu or try static annotation.</string>
+</resources>

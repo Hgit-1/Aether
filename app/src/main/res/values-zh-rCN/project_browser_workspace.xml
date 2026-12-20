@@ -1,0 +1,22 @@
+<resources>
+    <string name="project_browser_new_tab">新标签页</string>
+    <string name="project_browser_blank_web">无标题页</string>
+    <string name="project_browser_close_tab">关闭标签页：%1$s</string>
+    <string name="project_browser_changes">变更</string>
+    <string name="project_browser_terminal">终端</string>
+    <string name="project_browser_pages">页面</string>
+    <string name="project_browser_ask_url">关于这个网页的提问：%1$s</string>
+    <string name="project_browser_search_hint">搜索文件或输入 URL</string>
+    <string name="project_browser_search_error">没有匹配的文件，也不是有效网址。</string>
+    <string name="project_browser_open">打开</string>
+    <string name="project_browser_annotate">批注</string>
+    <string name="project_browser_terminal_hint">打开独立的 Alpine 终端，不会自动执行命令。</string>
+    <string name="project_browser_open_terminal">打开 Alpine 终端</string>
+    <string name="project_browser_local_unavailable">系统 WebView 无法显示此页。仍可查看源码，或在批注视图里选择元素。</string>
+    <string name="project_browser_markdown_read">阅读</string>
+    <string name="project_browser_markdown_image_omitted">离线预览不加载图片</string>
+    <string name="project_browser_activity_unavailable">无法打开应用内隔离浏览器，请试用系统浏览器。</string>
+    <string name="project_browser_surface_unavailable">未能将预览嵌入标签页，仍可用应用内浏览器打开。</string>
+    <string name="project_browser_surface_retry">重试同页预览</string>
+    <string name="project_web_native_connecting">正在连接同页预览…</string>
+</resources>

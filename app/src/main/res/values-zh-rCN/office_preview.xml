@@ -1,0 +1,13 @@
+<resources>
+    <string name="office_preview_failed">无法预览此文件。文件可能已加密、损坏或超出预览大小限制。</string>
+    <string name="office_preview_reflow">内容预览 · 不保留 Office 原版排版</string>
+    <string name="office_preview_no_text">此处没有可直接阅览的文字。</string>
+    <string name="office_preview_limited">仅显示文档的部分内容。</string>
+    <string name="office_preview_page">%1$d / %2$d</string>
+    <string name="office_previous">上一项</string>
+    <string name="office_next">下一项</string>
+    <string name="office_zoom">放大</string>
+    <string name="office_fit_width">适宽</string>
+    <string name="office_open_in_app">应用内阅览</string>
+    <string name="office_legacy_preview">暂不支持在应用内预览旧版 Office 格式。可保存原文件，或转为 DOCX、XLSX、PPTX 后再打开。</string>
+</resources>

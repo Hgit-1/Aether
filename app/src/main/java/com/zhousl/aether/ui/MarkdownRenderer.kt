@@ -8,6 +8,7 @@ import android.os.Build
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -40,9 +41,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +103,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+private val LocalAllowMarkdownMathWebView = staticCompositionLocalOf { true }
+private const val MaxMathMessageChars = 40_000
+private const val MaxMathBlockChars = 6_000
+
+// Count possible openings conservatively. Dense input stays readable without dozens of WebViews.
+internal fun shouldRenderMarkdownMathInWebView(markdown: String): Boolean {
+    if (markdown.length > MaxMathMessageChars) return false
+    var markers = 0
+    for (index in markdown.indices) {
+        val ch = markdown[index]
+        val next = markdown.getOrNull(index + 1)
+        if (ch == '$' || (ch == '\\' && (next == '(' || next == '['))) {
+            if (++markers > 32) return false
+        }
+    }
+    return true
+}
 
 private const val LinkAnnotationTag = "url"
 private const val MaxMarkdownImageBytes = 8 * 1024 * 1024
@@ -201,9 +225,11 @@ fun MarkdownContent(
     allowRootImageRead: Boolean = false,
     onLinkClick: (String) -> Unit = {},
     fadeSpan: MarkdownFadeSpan? = null,
+    offlinePreview: Boolean = false,
+    offlineImage: (@Composable (String, String, Int?) -> Unit)? = null,
 ) {
     StreamingRevealContent(source = markdown, isStreaming = false) { visibleMarkdown ->
-        MarkdownContentBody(visibleMarkdown, modifier, color, workspaceDirectory, allowRootImageRead, onLinkClick, fadeSpan)
+        MarkdownContentBody(visibleMarkdown, modifier, color, workspaceDirectory, allowRootImageRead, onLinkClick, fadeSpan, offlinePreview, offlineImage)
     }
 }
 
@@ -216,58 +242,112 @@ private fun MarkdownContentBody(
     allowRootImageRead: Boolean,
     onLinkClick: (String) -> Unit,
     fadeSpan: MarkdownFadeSpan?,
+    offlinePreview: Boolean,
+    offlineImage: (@Composable (String, String, Int?) -> Unit)?,
 ) {
     val normalizedMarkdown = remember(markdown) { markdown.replace("\r\n", "\n") }
-    val blocks = remember(normalizedMarkdown) { parseMarkdown(normalizedMarkdown) }
-
-    SelectionContainer {
-        Column(
-            modifier = modifier,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            blocks.forEach { block ->
-                when (block) {
-                    is MarkdownBlock.Paragraph -> {
-                        MarkdownParagraph(block.text, color, onLinkClick, fadeSpan)
-                    }
-
-                    is MarkdownBlock.Heading -> {
-                        MarkdownHeading(block.level, block.text, onLinkClick, fadeSpan)
-                    }
-
-                    is MarkdownBlock.UnorderedList -> {
-                        MarkdownBullets(block.items, onLinkClick, fadeSpan)
-                    }
-
-                    is MarkdownBlock.OrderedList -> {
-                        MarkdownNumbers(block.items, onLinkClick, fadeSpan)
-                    }
-
-                    is MarkdownBlock.Quote -> {
-                        MarkdownQuote(block.text, onLinkClick, fadeSpan)
-                    }
-
-                    is MarkdownBlock.Table -> {
-                        MarkdownTable(block.headers, block.rows, onLinkClick, fadeSpan)
-                    }
-
-                    is MarkdownBlock.CodeFence -> {
-                        MarkdownCodeFence(block.code, fadeSpan)
-                    }
-
-                    is MarkdownBlock.Image -> MarkdownImageBlock(
-                        image = block.image,
-                        workspaceDirectory = workspaceDirectory,
-                        allowRootImageRead = allowRootImageRead,
-                        onLinkClick = onLinkClick,
-                    )
-
-                    is MarkdownBlock.ImageGroup -> MarkdownImageGroup(block.images)
-                    is MarkdownBlock.Mermaid -> MarkdownMermaidBlock(block.diagram)
-                    MarkdownBlock.Rule -> HorizontalDivider(color = AetherOutlineSoft)
+    val prepared = if (offlinePreview) {
+        // Key by document: results from a previous tab must not paint this tab.
+        val document by key(normalizedMarkdown) {
+            produceState<PreparedAndroidMarkdown?>(null) {
+                value = withContext(Dispatchers.Default) {
+                    PreparedAndroidMarkdown(parseMarkdown(normalizeWorkspaceMarkdownImageHtml(normalizedMarkdown)), false)
                 }
             }
         }
+        document
+    } else if (normalizedMarkdown.length >= BackgroundMarkdownThreshold) {
+        val latestSource by rememberUpdatedState(normalizedMarkdown)
+        val result by produceState<Pair<String, PreparedAndroidMarkdown>?>(null) {
+            collectMarkdownParses(snapshotFlow { latestSource }, parse = ::prepareAndroidMarkdown) { source, document ->
+                value = source to document
+            }
+        }
+        // Streaming is append-only; on edit/retry/branch switch don't paint old contents.
+        result?.takeIf { mayReuseMarkdownParse(normalizedMarkdown, it.first) }?.second
+    } else {
+        remember(normalizedMarkdown) { prepareAndroidMarkdown(normalizedMarkdown) }
+    }
+    if (prepared == null) {
+        Box(modifier.heightIn(min = 42.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+        }
+        return
+    }
+    val blocks = prepared.blocks
+    val allowMath = prepared.allowMath
+
+    CompositionLocalProvider(LocalAllowMarkdownMathWebView provides allowMath) {
+        SelectionContainer {
+            Column(
+                modifier = modifier,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                var remainingOfflineImages = 8
+                blocks.forEach { block ->
+                    when (block) {
+                        is MarkdownBlock.Paragraph -> {
+                            MarkdownParagraph(block.text, color, onLinkClick, fadeSpan)
+                        }
+
+                        is MarkdownBlock.Heading -> {
+                            MarkdownHeading(block.level, block.text, onLinkClick, fadeSpan)
+                        }
+
+                        is MarkdownBlock.UnorderedList -> {
+                            MarkdownBullets(block.items, onLinkClick, fadeSpan)
+                        }
+
+                        is MarkdownBlock.OrderedList -> {
+                            MarkdownNumbers(block.items, onLinkClick, fadeSpan)
+                        }
+
+                        is MarkdownBlock.Quote -> {
+                            MarkdownQuote(block.text, onLinkClick, fadeSpan)
+                        }
+
+                        is MarkdownBlock.Table -> {
+                            MarkdownTable(block.headers, block.rows, onLinkClick, fadeSpan)
+                        }
+
+                        is MarkdownBlock.CodeFence -> {
+                            MarkdownCodeFence(block.code, fadeSpan)
+                        }
+
+                        is MarkdownBlock.Image -> if (offlinePreview) {
+                            if (offlineImage != null && remainingOfflineImages-- > 0) offlineImage(block.image.url, block.image.altText, (block.image.layout.width as? MarkdownMediaWidth.DpValue)?.value)
+                            else OfflineMarkdownImages(listOf(block.image))
+                        } else MarkdownImageBlock(
+                            image = block.image,
+                            workspaceDirectory = workspaceDirectory,
+                            allowRootImageRead = allowRootImageRead,
+                            onLinkClick = onLinkClick,
+                        )
+
+                        is MarkdownBlock.ImageGroup -> if (offlinePreview) {
+                            block.images.forEach { image ->
+                                if (offlineImage != null && remainingOfflineImages-- > 0) offlineImage(image.url, image.altText, (image.layout.width as? MarkdownMediaWidth.DpValue)?.value)
+                                else OfflineMarkdownImages(listOf(image))
+                            }
+                        } else MarkdownImageGroup(block.images)
+                        is MarkdownBlock.Mermaid -> if (offlinePreview) MarkdownCodeFence(block.diagram.code, fadeSpan)
+                            else MarkdownMermaidBlock(block.diagram)
+                        MarkdownBlock.Rule -> HorizontalDivider(color = AetherOutlineSoft)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineMarkdownImages(images: List<MarkdownImageSpec>) {
+    for (image in images) {
+        Text(
+            image.altText.take(200).ifBlank { stringResource(R.string.project_browser_markdown_image_omitted) },
+            style = MaterialTheme.typography.bodySmall,
+            color = AetherOnSurfaceVariant,
+        )
     }
 }
 
@@ -731,7 +811,14 @@ private fun MarkdownHtmlBlock(
     backgroundColor: Color = AetherSurface,
     onTap: (() -> Unit)? = null,
     onLinkClick: ((String) -> Unit)? = null,
+    fallback: (@Composable () -> Unit)? = null,
 ) {
+    var rendererFailed by remember { mutableStateOf(false) }
+    if (rendererFailed) {
+        if (fallback != null) fallback()
+        else Text(stringResource(R.string.project_workspace_render_fallback), modifier = modifier)
+        return
+    }
     val density = LocalDensity.current.density
     val safeCeilingDp = maxComposeSafeDpForDensity(density = density, capDp = SafeMaxMarkdownDimensionDp)
     val resolvedMinHeightDp = (layout.minHeightDp ?: defaultMinHeightDp).coerceIn(1, safeCeilingDp)
@@ -808,6 +895,10 @@ private fun MarkdownHtmlBlock(
                 }
                 setOnClickListener { onTap?.invoke() }
                 webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        rendererFailed = true
+                        return true
+                    }
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?,
@@ -828,6 +919,7 @@ private fun MarkdownHtmlBlock(
                 }
             }
         },
+        onRelease = { webView -> webView.destroy() },
         update = { webView ->
             webView.isVerticalScrollBarEnabled = enableVerticalScroll
             webView.isHorizontalScrollBarEnabled = enableHorizontalScroll
@@ -1146,8 +1238,9 @@ private fun MarkdownRichTextBlock(
     fadeSpan: MarkdownFadeSpan?,
     modifier: Modifier = Modifier,
 ) {
-    val shouldUseMathHtml = remember(text.text) {
-        containsRenderableMarkdownMath(text.text)
+    val allowMath = LocalAllowMarkdownMathWebView.current
+    val shouldUseMathHtml = allowMath && remember(text.text) {
+        text.text.length <= MaxMathBlockChars && containsRenderableMarkdownMath(text.text)
     }
     if (shouldUseMathHtml) {
         MarkdownTextHtmlBlock(
@@ -1192,6 +1285,7 @@ private fun MarkdownTextHtmlBlock(
         modifier = modifier.fillMaxWidth(),
         backgroundColor = Color.Transparent,
         onLinkClick = onLinkClick,
+        fallback = { SelectionContainer { Text(text, modifier = modifier.fillMaxWidth()) } },
     )
 }
 
@@ -1219,6 +1313,11 @@ private fun MarkdownText(
         },
     )
 }
+
+private data class PreparedAndroidMarkdown(val blocks: List<MarkdownBlock>, val allowMath: Boolean)
+
+private fun prepareAndroidMarkdown(source: String) =
+    PreparedAndroidMarkdown(parseMarkdown(source), shouldRenderMarkdownMathInWebView(source))
 
 private sealed interface MarkdownBlock {
     data class Paragraph(val text: MarkdownSourceText) : MarkdownBlock
@@ -1540,16 +1639,21 @@ private fun looksLikeMarkdownTable(
     index: Int,
 ): Boolean {
     if (index + 1 >= lines.size) return false
-    val headerCells = parseMarkdownTableCells(lines[index])
+    val header = lines[index]
+    val separator = lines[index + 1].text
+    if (!markdownCanStartPipeTable(header.text, separator)) return false
+    val headerCells = parseMarkdownTableCells(header)
     if (headerCells.size < 2) return false
     return isMarkdownTableSeparator(
-        line = lines[index + 1].text,
+        line = separator,
         expectedColumns = headerCells.size,
     )
 }
 
-private fun looksLikeMarkdownTableLine(line: String): Boolean =
-    line.count { it == '|' } >= 1
+internal fun markdownCanStartPipeTable(header: String, separator: String): Boolean =
+    '|' in header && '|' in separator
+
+private fun looksLikeMarkdownTableLine(line: String): Boolean = '|' in line
 
 private fun looksLikeMarkdownImageLine(line: String): Boolean =
     parseMarkdownImageSequence(line) != null

@@ -70,6 +70,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -87,16 +89,21 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface as MaterialSurface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -115,6 +122,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
@@ -141,8 +150,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -179,6 +186,8 @@ import com.zhousl.aether.data.McpTransportConfig
 import com.zhousl.aether.data.ModelCatalogInfo
 import com.zhousl.aether.data.PendingSessionInput
 import com.zhousl.aether.data.ProviderModelOption
+import com.zhousl.aether.data.LlmProviderConfig
+import com.zhousl.aether.data.ProviderAuthMethod
 import com.zhousl.aether.data.SessionExecutionState
 import com.zhousl.aether.data.SessionFollowUpMode
 import com.zhousl.aether.data.quickActionLabel
@@ -361,7 +370,12 @@ fun ConversationScreen(
     onSteerFollowUp: () -> Unit,
     onMenu: () -> Unit,
     onNewChat: () -> Unit,
+    workspaceName: String? = null,
+    workspaceBranch: String? = null,
+    onNewWorkspaceChat: (() -> Unit)? = null,
+    newChatAvailable: Boolean = true,
     onPickImages: () -> Unit,
+    onCapturePhoto: (() -> Unit)? = null,
     onPickFiles: () -> Unit,
     onSaveAttachment: (ChatAttachment) -> Unit,
     onOpenLink: (String) -> Unit,
@@ -383,6 +397,9 @@ fun ConversationScreen(
     onDismissTermuxSetupNotice: () -> Unit,
     onDismissStarterPromptHint: () -> Unit,
     isSending: Boolean,
+    quotaAccount: LlmProviderConfig? = null,
+    onOpenViewer: (() -> Unit)? = null,
+    onResumeTurn: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberSaveable(
@@ -395,21 +412,16 @@ fun ConversationScreen(
     val timelineTargets = remember(conversationItems) {
         buildConversationTimelineTargets(conversationItems)
     }
-    val currentTimelineIndex by remember(listState, timelineTargets) {
+    val timelineEntries = remember(timelineTargets) { timelineTargets.map(ConversationTimelineTarget::entry) }
+    val timelineIndex = remember(timelineTargets) {
+        ConversationViewportIndex(timelineTargets.map(ConversationTimelineTarget::listItemIndex))
+    }
+    val currentTimelineIndex by remember(listState, timelineIndex) {
         derivedStateOf {
-            if (timelineTargets.isEmpty()) {
-                0
-            } else {
-                val layout = listState.layoutInfo
-                val firstVisibleIndex = layout.visibleItemsInfo.firstOrNull()?.index ?: 0
-                val probe = layout.viewportStartOffset +
-                    (layout.viewportEndOffset - layout.viewportStartOffset) * 0.28f
-                timelineTargets.indexOfLast { target ->
-                    target.listItemIndex < firstVisibleIndex ||
-                        layout.visibleItemsInfo.firstOrNull { it.index == target.listItemIndex }
-                            ?.let { it.offset <= probe } == true
-                }.coerceAtLeast(0)
-            }
+            val layout = listState.layoutInfo
+            val probe = layout.viewportStartOffset +
+                (layout.viewportEndOffset - layout.viewportStartOffset) * 0.28f
+            timelineIndex.currentIndex(layout.visibleItemsInfo, probe, { it.index }, { it.offset })
         }
     }
     val compactSuggestion = remember(messages) { compactCommandSuggestion(messages) }
@@ -585,8 +597,11 @@ fun ConversationScreen(
         }
     }
 
+    val workspaceTip = rememberWorkspaceOpeningTip(onOpenViewer)
+    val openWorkspace = workspaceTip.open
+
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().workspaceOpenShortcut(openWorkspace),
         containerColor = AetherBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { innerPadding ->
@@ -601,6 +616,7 @@ fun ConversationScreen(
                 .padding(innerPadding)
         ) {
             if (messages.isEmpty()) {
+                Box(Modifier.matchParentSize().chatViewerSwipe(openWorkspace))
                 AetherExtensionSlot(
                     slot = AetherExtensionSlotChatEmpty,
                     modifier = Modifier
@@ -618,6 +634,7 @@ fun ConversationScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .chatViewerSwipe(openWorkspace)
                         .nestedScroll(conversationScrollConnection),
                     contentPadding = PaddingValues(
                         start = 20.dp,
@@ -756,6 +773,48 @@ fun ConversationScreen(
                     item(key = "aether-extension-chat-list-end") {
                         AetherExtensionSlot(AetherExtensionSlotChatListEnd)
                     }
+                    val interruptedOperations = messages.lastOrNull()?.providerPayloadJson?.let { payload ->
+                        runCatching {
+                            val metadata = JSONObject(payload)
+                            metadata.optInt("interruptedOperationCount").coerceAtLeast(
+                                metadata.optJSONArray("localRecoveryOperations")?.length() ?: 0,
+                            )
+                        }.getOrDefault(0)
+                    } ?: 0
+                    val resumeResponse = if (!isSending && !isEditing && onResumeTurn != null) {
+                        messages.activeInterruptedResponseId()
+                    } else null
+                    if (!isSending && (interruptedOperations > 0 || resumeResponse != null)) {
+                        item(key = "aether-operation-interrupted") {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                Text(
+                                    text = stringResource(
+                                        if (interruptedOperations > 0) R.string.operation_recovery_interrupted
+                                        else R.string.operation_resume_task_not_finished,
+                                    ),
+                                    color = AetherOnSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                if (resumeResponse != null && onResumeTurn != null) {
+                                    MaterialSurface(
+                                        onClick = { onResumeTurn(resumeResponse) },
+                                        modifier = Modifier.align(Alignment.End).padding(top = 3.dp),
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .6f),
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("Resume", style = MaterialTheme.typography.labelMedium)
+                                            Icon(Icons.Rounded.Refresh, null, Modifier.size(13.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item(key = "conversation-bottom-anchor") {
                         Spacer(
                             modifier = Modifier
@@ -770,20 +829,32 @@ fun ConversationScreen(
             ConversationTopOverlay(
                 modifier = Modifier.align(Alignment.TopCenter),
                 onBodyHeightChanged = { topBarBodyHeightPx = it },
-                modelOptions = modelOptions,
-                modelCatalogInfo = modelCatalogInfo,
-                selectedModelKey = selectedModelKey,
-                reasoningEffort = reasoningEffort,
-                thinkingLevelsByProviderModel = thinkingLevelsByProviderModel,
-                thinkingLevelClampsByProviderModel = thinkingLevelClampsByProviderModel,
                 onMenu = onMenu,
-                onModelSelected = onModelSelected,
-                onModelSelectorOpened = onModelSelectorOpened,
-                onReasoningEffortSelected = onReasoningEffortSelected,
                 onNewChat = onNewChat,
+                conversationStateKey = conversationStateKey,
+                workspaceName = workspaceName,
+                workspaceBranch = workspaceBranch,
+                onNewWorkspaceChat = onNewWorkspaceChat,
+                newChatAvailable = newChatAvailable,
+                workspaceTip = workspaceTip,
             )
 
             ConversationComposerOverlay(
+                modelControl = { modifier ->
+                    ConversationModelSelector(
+                        options = modelOptions,
+                        modelCatalogInfo = modelCatalogInfo,
+                        selectedModelKey = selectedModelKey,
+                        reasoningEffort = reasoningEffort,
+                        thinkingLevelsByProviderModel = thinkingLevelsByProviderModel,
+                        thinkingLevelClampsByProviderModel = thinkingLevelClampsByProviderModel,
+                        onSelected = onModelSelected,
+                        onOpened = onModelSelectorOpened,
+                        onReasoningEffortSelected = onReasoningEffortSelected,
+                        modifier = modifier,
+                    )
+                },
+                quotaAccount = quotaAccount,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 conversationStateKey = conversationStateKey,
                 onBodyHeightChanged = { composerBodyHeightPx = it },
@@ -812,6 +883,7 @@ fun ConversationScreen(
                 onSetChromeSelected = onSetChromeSelected,
                 onCancelEdit = onCancelEdit,
                 onPickImages = onPickImages,
+                onCapturePhoto = onCapturePhoto,
                 onPickFiles = onPickFiles,
                 onRequestTermuxPermission = onRequestTermuxPermission,
                 onOpenAppPermissions = onOpenAppPermissions,
@@ -829,7 +901,7 @@ fun ConversationScreen(
             )
 
             ConversationTimeline(
-                entries = timelineTargets.map(ConversationTimelineTarget::entry),
+                entries = timelineEntries,
                 currentIndex = currentTimelineIndex,
                 modifier = Modifier
                     .fillMaxSize()
@@ -858,6 +930,7 @@ fun ConversationScreen(
     }
 }
 
+
 private fun LazyListState.isAtConversationBottom(): Boolean {
     val layoutInfo = layoutInfo
     if (layoutInfo.totalItemsCount == 0) return true
@@ -871,17 +944,14 @@ private fun LazyListState.isAtConversationBottom(): Boolean {
 private fun ConversationTopOverlay(
     modifier: Modifier = Modifier,
     onBodyHeightChanged: (Int) -> Unit,
-    modelOptions: List<ProviderModelOption>,
-    modelCatalogInfo: Map<String, ModelCatalogInfo>,
-    selectedModelKey: String,
-    reasoningEffort: String,
-    thinkingLevelsByProviderModel: Map<String, List<String>>,
-    thinkingLevelClampsByProviderModel: Map<String, Map<String, String>>,
     onMenu: () -> Unit,
-    onModelSelected: (String, (Boolean) -> Unit) -> Unit,
-    onModelSelectorOpened: () -> Unit,
-    onReasoningEffortSelected: (String) -> Unit,
     onNewChat: () -> Unit,
+    conversationStateKey: String,
+    workspaceName: String?,
+    workspaceBranch: String?,
+    onNewWorkspaceChat: (() -> Unit)?,
+    newChatAvailable: Boolean,
+    workspaceTip: WorkspaceOpeningTip,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -894,18 +964,15 @@ private fun ConversationTopOverlay(
         ) {
             Column {
                 ConversationTopBar(
-                    modelOptions = modelOptions,
-                    modelCatalogInfo = modelCatalogInfo,
-                    selectedModelKey = selectedModelKey,
-                    reasoningEffort = reasoningEffort,
-                    thinkingLevelsByProviderModel = thinkingLevelsByProviderModel,
-                    thinkingLevelClampsByProviderModel = thinkingLevelClampsByProviderModel,
                     onMenu = onMenu,
-                    onModelSelected = onModelSelected,
-                    onModelSelectorOpened = onModelSelectorOpened,
-                    onReasoningEffortSelected = onReasoningEffortSelected,
                     onNewChat = onNewChat,
+                    conversationStateKey = conversationStateKey,
+                    workspaceName = workspaceName,
+                    workspaceBranch = workspaceBranch,
+                    onNewWorkspaceChat = onNewWorkspaceChat,
+                    newChatAvailable = newChatAvailable,
                 )
+                WorkspaceOpeningHint(workspaceTip)
                 AetherExtensionSlot(
                     slot = AetherExtensionSlotChatTop,
                     modifier = Modifier.padding(horizontal = 20.dp),
@@ -924,39 +991,64 @@ private fun ConversationTopOverlay(
 @Composable
 private fun ConversationTopBar(
     modifier: Modifier = Modifier,
-    modelOptions: List<ProviderModelOption>,
-    modelCatalogInfo: Map<String, ModelCatalogInfo>,
-    selectedModelKey: String,
-    reasoningEffort: String,
-    thinkingLevelsByProviderModel: Map<String, List<String>>,
-    thinkingLevelClampsByProviderModel: Map<String, Map<String, String>>,
     onMenu: () -> Unit,
-    onModelSelected: (String, (Boolean) -> Unit) -> Unit,
-    onModelSelectorOpened: () -> Unit,
-    onReasoningEffortSelected: (String) -> Unit,
     onNewChat: () -> Unit,
+    conversationStateKey: String,
+    workspaceName: String?,
+    workspaceBranch: String?,
+    onNewWorkspaceChat: (() -> Unit)?,
+    newChatAvailable: Boolean,
 ) {
-    AetherConversationTopBarFrame(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding(),
-        menuDescription = stringResource(R.string.common_menu),
-        newChatDescription = stringResource(R.string.common_new_chat),
-        onMenu = onMenu,
-        onNewChat = onNewChat,
-    ) {
-        ConversationModelSelector(
-            options = modelOptions,
-            modelCatalogInfo = modelCatalogInfo,
-            selectedModelKey = selectedModelKey,
-            reasoningEffort = reasoningEffort,
-            thinkingLevelsByProviderModel = thinkingLevelsByProviderModel,
-            thinkingLevelClampsByProviderModel = thinkingLevelClampsByProviderModel,
-            onSelected = onModelSelected,
-            onOpened = onModelSelectorOpened,
-            onReasoningEffortSelected = onReasoningEffortSelected,
-            modifier = Modifier.fillMaxWidth(),
-        )
+    var showScopePicker by remember(conversationStateKey, workspaceName) { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth().statusBarsPadding()) {
+        AetherConversationTopBarFrame(
+            menuDescription = stringResource(R.string.common_menu),
+            newChatDescription = stringResource(R.string.common_new_chat),
+            onMenu = onMenu,
+            onNewChat = {
+                if (newChatAvailable) {
+                    if (onNewWorkspaceChat != null) showScopePicker = true else onNewChat()
+                }
+            },
+            showTrailingAction = newChatAvailable,
+        ) {
+            if (workspaceName != null) Text(
+                projectWorkspaceHeaderLabel(workspaceName, workspaceBranch),
+                modifier = Modifier.fillMaxWidth(),
+                color = AetherOnSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (showScopePicker && onNewWorkspaceChat != null && newChatAvailable) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 15.dp, bottom = 1.dp).size(38.dp)) {
+                Popup(
+                    alignment = Alignment.TopEnd,
+                    offset = IntOffset(0, with(LocalDensity.current) { 44.dp.roundToPx() }),
+                    onDismissRequest = { showScopePicker = false },
+                    properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
+                ) {
+                    Column(
+                        Modifier.widthIn(min = 208.dp, max = 252.dp)
+                            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = AetherScrim, spotColor = AetherScrim)
+                            .clip(RoundedCornerShape(24.dp)).background(AetherSurface).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        ComposerPlusMenuRow(
+                            title = stringResource(R.string.project_header_new_here), icon = Icons.Rounded.Folder,
+                            iconTint = AetherOnSurface, iconContainerColor = AetherSurfaceHigh,
+                            onClick = { showScopePicker = false; onNewWorkspaceChat() },
+                        )
+                        ComposerPlusMenuRow(
+                            title = stringResource(R.string.project_header_new_unbound), icon = Icons.Rounded.Add,
+                            iconTint = AetherOnSurface, iconContainerColor = AetherSurfaceHigh,
+                            onClick = { showScopePicker = false; onNewChat() },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -975,13 +1067,19 @@ private fun ConversationModelSelector(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showingReasoningEffort by remember { mutableStateOf(false) }
+    var modelSearchOpen by remember { mutableStateOf(false) }
+    var modelSearchQuery by remember { mutableStateOf("") }
     var menuSelectedModelKey by remember { mutableStateOf(selectedModelKey) }
-    var anchorHeightPx by remember { mutableIntStateOf(0) }
     val menuVisibility = remember { MutableTransitionState(false) }
     menuVisibility.targetState = expanded
     val density = LocalDensity.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val popupPosition = remember(density) {
+        ComposerPopupAboveAnchor(with(density) { 8.dp.roundToPx() })
+    }
     val menuWidth = 242.dp
-    val selectedOption = options.firstOrNull { it.key == menuSelectedModelKey } ?: options.firstOrNull()
+    val displayModelKey = if (expanded) menuSelectedModelKey else selectedModelKey
+    val selectedOption = options.firstOrNull { it.key == displayModelKey } ?: options.firstOrNull()
     val supportedThinkingLevels = selectedOption?.let { option ->
         thinkingLevelsByProviderModel[thinkingCatalogKey(option.piProviderId, option.modelId)]
     }.orEmpty()
@@ -1008,58 +1106,46 @@ private fun ConversationModelSelector(
         modifier = modifier,
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(
-            modifier = Modifier.height(38.dp)
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInWindow()
-                    anchorHeightPx = bounds.height.toInt()
-                },
-        ) {
-            Box(
-                modifier = Modifier.matchParentSize()
-                    .offset(y = 4.dp)
-                    .blur(14.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(ChatGptControlShadow),
-            )
-            Row(
-                modifier = Modifier.height(38.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(AetherSurface.copy(alpha = 0.96f))
-                    .clickable(enabled = options.isNotEmpty()) {
-                        onOpened()
-                        menuSelectedModelKey = selectedModelKey
-                        showingReasoningEffort = false
-                        expanded = true
-                },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (selectedDisplay != null) {
-                    SelectedModelDisplay(
-                        displayName = selectedDisplay,
-                        modifier = Modifier
-                            .widthIn(max = 240.dp)
-                            .padding(horizontal = 17.dp),
-                    )
-                } else {
-                    Text(
-                        text = fallbackLabel,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Normal),
-                        color = AetherOnSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .widthIn(max = 220.dp)
-                            .padding(horizontal = 17.dp),
-                    )
+        Row(
+            modifier = Modifier
+                .height(42.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(AetherSurfaceHigh.copy(alpha = 0.55f))
+                .clickable(enabled = options.isNotEmpty()) {
+                    keyboard?.hide()
+                    onOpened()
+                    menuSelectedModelKey = selectedModelKey
+                    showingReasoningEffort = false
+                    modelSearchOpen = false
+                    modelSearchQuery = ""
+                    expanded = true
                 }
+                .padding(horizontal = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = selectedModelName,
+                style = MaterialTheme.typography.labelLarge,
+                color = AetherOnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (supportedThinkingLevels.isNotEmpty() && effectiveReasoningEffort.isNotBlank()) {
+                Text(
+                    text = reasoningEffortLabel(effectiveReasoningEffort),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AetherOnSurfaceVariant,
+                    maxLines = 1,
+                )
             }
         }
 
         if (menuVisibility.currentState || menuVisibility.targetState) {
             Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, anchorHeightPx + with(density) { 10.dp.roundToPx() }),
+                popupPositionProvider = popupPosition,
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(
                     focusable = true,
@@ -1149,11 +1235,18 @@ private fun ConversationModelSelector(
                                 selectedOption = selectedOption,
                                 reasoningEffort = effectiveReasoningEffort,
                                 showReasoningEffort = supportedThinkingLevels.isNotEmpty(),
+                                searchOpen = modelSearchOpen,
+                                searchQuery = modelSearchQuery,
+                                onSearchOpenChange = { open ->
+                                    modelSearchOpen = open
+                                    if (!open) modelSearchQuery = ""
+                                },
+                                onSearchQueryChange = { modelSearchQuery = it },
                                 onReasoningEffortClick = { showingReasoningEffort = true },
-                                onSelected = { option ->
-                                    menuSelectedModelKey = option.key
-                                    onSelected(option.key) { hasThinkingLevels ->
-                                        if (expanded && menuSelectedModelKey == option.key) {
+                                onSelected = { optionKey ->
+                                    menuSelectedModelKey = optionKey
+                                    onSelected(optionKey) { hasThinkingLevels ->
+                                        if (expanded && menuSelectedModelKey == optionKey) {
                                             if (hasThinkingLevels) {
                                                 showingReasoningEffort = true
                                             } else {
@@ -1262,6 +1355,7 @@ private fun ConversationReasoningEffortMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationModelListMenu(
     options: List<ProviderModelOption>,
@@ -1269,40 +1363,193 @@ private fun ConversationModelListMenu(
     selectedOption: ProviderModelOption?,
     reasoningEffort: String,
     showReasoningEffort: Boolean,
+    searchOpen: Boolean,
+    searchQuery: String,
+    onSearchOpenChange: (Boolean) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
     onReasoningEffortClick: () -> Unit,
-    onSelected: (ProviderModelOption) -> Unit,
+    onSelected: (String) -> Unit,
 ) {
-    Column(
-        horizontalAlignment = Alignment.Start,
-    ) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val groups = remember(options, modelCatalogInfo) {
+        buildConversationModelIndex(options, modelCatalogInfo)
+    }
+    val matches = remember(groups, searchQuery) {
+        filterConversationModelIndex(groups, searchQuery)
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(searchQuery, matches.isEmpty()) {
+        if (matches.isNotEmpty()) listState.scrollToItem(0)
+    }
+    Column(horizontalAlignment = Alignment.Start) {
         if (showReasoningEffort) {
             ConversationMenuModeEntry(
                 title = stringResource(R.string.chat_reasoning_effort),
                 value = reasoningEffortLabel(reasoningEffort),
-                onClick = onReasoningEffortClick,
+                onClick = {
+                    if (searchOpen) keyboard?.hide()
+                    onReasoningEffortClick()
+                },
             )
         }
-        Column(
-            modifier = Modifier
-                .heightIn(max = 312.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            options.forEach { option ->
-                ConversationModelMenuRow(
-                    label = option.chatLabel,
-                    catalogInfo = modelCatalogInfo[option.key],
-                    selected = option.key == selectedOption?.key,
-                    onClick = { onSelected(option) },
-                )
+        ConversationModelSearchBar(
+            expanded = searchOpen,
+            query = searchQuery,
+            onQueryChange = onSearchQueryChange,
+            onExpandedChange = onSearchOpenChange,
+        )
+        if (matches.isEmpty()) {
+            Text(
+                text = stringResource(R.string.chat_models_no_matches),
+                style = MaterialTheme.typography.bodySmall,
+                color = AetherOnSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 19.dp, vertical = 15.dp),
+            )
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.heightIn(max = 300.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.Start,
+            ) {
+                matches.forEach { group ->
+                    stickyHeader(key = "provider:${group.id}", contentType = "provider") {
+                        ConversationModelSourceHeader(group)
+                    }
+                    items(
+                        items = group.rows,
+                        key = { row -> "model:${row.key}" },
+                        contentType = { "model" },
+                    ) { row ->
+                        ConversationModelMenuRow(
+                            label = row.displayName,
+                            modelId = row.modelId.takeUnless { it.equals(row.displayName, ignoreCase = true) },
+                            catalogInfo = modelCatalogInfo[row.key],
+                            selected = row.key == selectedOption?.key,
+                            onClick = {
+                                if (searchOpen) keyboard?.hide()
+                                onSelected(row.key)
+                            },
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
+private fun ConversationModelSearchBar(
+    expanded: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onExpandedChange: (Boolean) -> Unit,
+) {
+    val searchLabel = stringResource(R.string.chat_models_open_search)
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (expanded) {
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AetherOnSurface.copy(alpha = 0.06f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .focusRequester(focusRequester)
+                    .semantics { contentDescription = searchLabel },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = AetherOnSurface),
+                singleLine = true,
+                cursorBrush = SolidColor(AetherOnSurface),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                decorationBox = { field ->
+                    Box {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = searchLabel,
+                                color = AetherOnSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        field()
+                    }
+                },
+            )
+            LaunchedEffect(Unit) {
+                focusRequester.requestFocus()
+                withFrameNanos { }
+                keyboard?.show()
+            }
+        } else {
+            Text(
+                text = stringResource(R.string.chat_model),
+                style = MaterialTheme.typography.labelLarge,
+                color = AetherOnSurface,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        IconButton(onClick = {
+            if (expanded) keyboard?.hide()
+            onExpandedChange(!expanded)
+        }) {
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                contentDescription = if (expanded) stringResource(R.string.chat_models_close_search) else searchLabel,
+                tint = AetherOnSurfaceVariant,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConversationModelSourceHeader(group: ConversationModelGroup) {
+    val auth = stringResource(
+        when (group.authMethod) {
+            ProviderAuthMethod.ApiKey -> R.string.chat_models_source_api_key
+            ProviderAuthMethod.OAuth -> R.string.chat_models_source_oauth
+            ProviderAuthMethod.Ambient -> R.string.chat_models_source_ambient
+        },
+    )
+    val account = group.accountOrdinal?.let { stringResource(R.string.chat_models_source_profile, it) }
+    val source = listOfNotNull(
+        group.providerId.takeIf { it.isNotBlank() && !it.equals(group.name, ignoreCase = true) },
+        auth,
+        account,
+    ).joinToString(" · ")
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .background(AetherSurface)
+            .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
+    ) {
+        Text(
+            text = group.name,
+            style = MaterialTheme.typography.labelLarge,
+            color = AetherOnSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = source,
+            style = MaterialTheme.typography.labelSmall,
+            color = AetherOnSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun ConversationModelMenuRow(
     label: String,
+    modelId: String?,
     catalogInfo: ModelCatalogInfo?,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1322,15 +1569,25 @@ private fun ConversationModelMenuRow(
             catalogInfo = catalogInfo,
             modifier = Modifier.size(22.dp),
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Normal),
-            color = AetherOnSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Start,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Normal),
+                color = AetherOnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Start,
+            )
+            if (!modelId.isNullOrBlank()) {
+                Text(
+                    text = modelId,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherOnSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (selected) {
             Icon(
                 imageVector = Icons.Rounded.Check,
@@ -1550,46 +1807,54 @@ private fun PendingAssistantTimeline(
     onAttachAgentModePreviewSurface: (Surface) -> Unit,
     onDetachAgentModePreviewSurface: (Surface) -> Unit,
 ) {
-    val visiblePendingInvocations = pendingToolInvocations.filterNot {
-        (agentModeDisplayState.isVirtualDisplay && it.isAgentModeDisplayInvocation()) || it.isChromeDisplayInvocation()
+    val phonePreviewEligible = agentModeSelected &&
+        agentModeDisplayState.isActive && agentModeDisplayState.isVirtualDisplay
+    val browserPreviewEligible = chromeSelected &&
+        (chromeDisplayState.isActive || chromeDisplayState.latestPreviewPath.isNotBlank())
+    val blockTools = remember(blocks, phonePreviewEligible, browserPreviewEligible) {
+        indexDisplayTools(
+            blocks,
+            phoneEnabled = phonePreviewEligible,
+            browserEnabled = browserPreviewEligible,
+            invocations = AssistantResponseBlock::displayToolInvocations,
+            isPhone = ChatToolInvocation::isAgentModeDisplayInvocation,
+            isBrowser = ChatToolInvocation::isChromeDisplayInvocation,
+        )
     }
-    val blockAgentModeInvocations = blocks.flatMap { it.agentModeToolInvocations() }
-    val pendingAgentModeInvocations = pendingToolInvocations.filter { it.isAgentModeDisplayInvocation() }
-    val blockChromeInvocations = blocks.flatMap { it.chromeToolInvocations() }
-    val pendingChromeInvocations = pendingToolInvocations.filter { it.isChromeDisplayInvocation() }
-    val agentModePreviewVisible =
-        agentModeSelected &&
-            agentModeDisplayState.isActive &&
-                    agentModeDisplayState.isVirtualDisplay &&
-            (blockAgentModeInvocations.isNotEmpty() ||
-                pendingAgentModeInvocations.isNotEmpty() ||
-                agentModeDisplayState.latestPreviewPath.isNotBlank())
-    val chromePreviewVisible =
-        chromeSelected &&
-            (chromeDisplayState.isActive || chromeDisplayState.latestPreviewPath.isNotBlank()) &&
-            (blockChromeInvocations.isNotEmpty() ||
-                pendingChromeInvocations.isNotEmpty() ||
-                chromeDisplayState.latestPreviewPath.isNotBlank())
-    val firstAgentModeBlockIndex = blocks.firstAgentModeBlockIndex().let { index ->
-        if (index >= 0) index else if (agentModePreviewVisible) blocks.size else -1
+    val pendingPhoneTool = remember(pendingToolInvocations, phonePreviewEligible) {
+        if (phonePreviewEligible) pendingToolInvocations.lastOrNull { it.isAgentModeDisplayInvocation() } else null
     }
+    val pendingBrowserTool = remember(pendingToolInvocations, browserPreviewEligible) {
+        if (browserPreviewEligible) pendingToolInvocations.lastOrNull { it.isChromeDisplayInvocation() } else null
+    }
+    val phoneTool = pendingPhoneTool ?: blockTools.lastPhoneTool
+    val browserTool = pendingBrowserTool ?: blockTools.lastBrowserTool
+    val agentModePreviewVisible = phonePreviewEligible &&
+        (phoneTool != null || agentModeDisplayState.latestPreviewPath.isNotBlank())
+    val chromePreviewVisible = browserPreviewEligible &&
+        (browserTool != null || chromeDisplayState.latestPreviewPath.isNotBlank())
     val agentModeOverlayText = if (agentModePreviewVisible) {
-        blocks.lastTextBlockAfterAgentMode().orEmpty().ifBlank {
-            blocks.latestReasoningStatusAfterTool { it.isAgentModeDisplayInvocation() }
+        blocks.lastTextBlockAfter(blockTools.firstPhoneBlock).orEmpty().ifBlank {
+            blocks.latestReasoningStatusAfter(blockTools.firstPhoneBlock)
         }
     } else {
         ""
     }
     val chromeOverlayText = if (chromePreviewVisible) {
-        blocks.latestReasoningStatusAfterTool { it.isChromeDisplayInvocation() }
+        blocks.latestReasoningStatusAfter(blockTools.firstBrowserBlock)
     } else {
         ""
     }
     if (blocks.isEmpty()) {
+        val visiblePendingInvocations = remember(pendingToolInvocations, agentModeDisplayState.isVirtualDisplay) {
+            pendingToolInvocations.filterNot {
+                (agentModeDisplayState.isVirtualDisplay && it.isAgentModeDisplayInvocation()) || it.isChromeDisplayInvocation()
+            }
+        }
         if (chromePreviewVisible) {
             AgentModePreviewPanel(
                 displayState = chromeDisplayState,
-                toolInvocation = pendingChromeInvocations.lastOrNull(),
+                toolInvocation = pendingBrowserTool,
                 label = stringResource(R.string.chrome_label),
                 contentDescription = stringResource(R.string.chrome_label),
                 pendingText = stringResource(R.string.chat_chrome_preview_pending),
@@ -1602,7 +1867,7 @@ private fun PendingAssistantTimeline(
         if (agentModePreviewVisible) {
             AgentModePreviewPanel(
                 displayState = agentModeDisplayState,
-                toolInvocation = pendingAgentModeInvocations.lastOrNull(),
+                toolInvocation = pendingPhoneTool,
                 overlayText = agentModeOverlayText,
                 workspaceDirectory = workspaceDirectory,
                 allowRootImageRead = allowRootImageRead,
@@ -1650,7 +1915,7 @@ private fun PendingAssistantTimeline(
     if (chromePreviewVisible) {
         AgentModePreviewPanel(
             displayState = chromeDisplayState,
-            toolInvocation = (blockChromeInvocations + pendingChromeInvocations).lastOrNull(),
+            toolInvocation = browserTool,
             label = stringResource(R.string.chrome_label),
             contentDescription = stringResource(R.string.chrome_label),
             pendingText = stringResource(R.string.chat_chrome_preview_pending),
@@ -1663,7 +1928,7 @@ private fun PendingAssistantTimeline(
     if (agentModePreviewVisible) {
         AgentModePreviewPanel(
             displayState = agentModeDisplayState,
-            toolInvocation = (blockAgentModeInvocations + pendingAgentModeInvocations).lastOrNull(),
+            toolInvocation = phoneTool,
             overlayText = agentModeOverlayText,
             workspaceDirectory = workspaceDirectory,
             allowRootImageRead = allowRootImageRead,
@@ -1714,19 +1979,6 @@ private fun PendingAssistantTimeline(
             title = formatWorkedSummaryTitle(workingDurationMillis),
         )
         blocks.forEachIndexed { index, block ->
-            if (agentModePreviewVisible && index == firstAgentModeBlockIndex) {
-                AgentModePreviewPanel(
-                    displayState = agentModeDisplayState,
-                    toolInvocation = (blockAgentModeInvocations + pendingAgentModeInvocations).lastOrNull()
-                        ?: pendingToolInvocations.lastOrNull(),
-                    overlayText = agentModeOverlayText,
-                    workspaceDirectory = workspaceDirectory,
-                    allowRootImageRead = allowRootImageRead,
-                    onOpenLink = onOpenLink,
-                    onAttachSurface = onAttachAgentModePreviewSurface,
-                    onDetachSurface = onDetachAgentModePreviewSurface,
-                )
-            }
             PendingAssistantTimelineBlock(
                 block = block,
                 index = index,
@@ -1821,16 +2073,9 @@ private fun PendingAssistantTimelineBlock(
     }
 }
 
-private fun AssistantResponseBlock.agentModeToolInvocations(): List<ChatToolInvocation> = when (this) {
-    is AssistantResponseBlock.ToolGroup -> toolInvocations.filter { it.isAgentModeDisplayInvocation() }
-    is AssistantResponseBlock.Reasoning -> trace.toolInvocations.filter { it.isAgentModeDisplayInvocation() }
-    is AssistantResponseBlock.Text -> emptyList()
-    is AssistantResponseBlock.Status -> emptyList()
-}
-
-private fun AssistantResponseBlock.chromeToolInvocations(): List<ChatToolInvocation> = when (this) {
-    is AssistantResponseBlock.ToolGroup -> toolInvocations.filter { it.isChromeDisplayInvocation() }
-    is AssistantResponseBlock.Reasoning -> trace.toolInvocations.filter { it.isChromeDisplayInvocation() }
+private fun AssistantResponseBlock.displayToolInvocations(): List<ChatToolInvocation> = when (this) {
+    is AssistantResponseBlock.ToolGroup -> toolInvocations
+    is AssistantResponseBlock.Reasoning -> trace.toolInvocations
     is AssistantResponseBlock.Text -> emptyList()
     is AssistantResponseBlock.Status -> emptyList()
 }
@@ -1841,40 +2086,27 @@ private fun ChatToolInvocation.isAgentModeDisplayInvocation(): Boolean =
 private fun ChatToolInvocation.isChromeDisplayInvocation(): Boolean =
     toolName.equals("chrome", ignoreCase = true) || toolName.equals("browser", ignoreCase = true)
 
-private fun List<AssistantResponseBlock>.firstAgentModeBlockIndex(): Int =
-    indexOfFirst { it.agentModeToolInvocations().isNotEmpty() }
-
-private fun List<AssistantResponseBlock>.lastTextBlockAfterAgentMode(): String? {
-    val firstAgentModeBlockIndex = firstAgentModeBlockIndex()
-    if (firstAgentModeBlockIndex < 0) {
-        return null
+private fun List<AssistantResponseBlock>.lastTextBlockAfter(firstToolBlock: Int): String? {
+    if (firstToolBlock < 0) return null
+    for (index in lastIndex downTo (firstToolBlock + 1)) {
+        val text = (get(index) as? AssistantResponseBlock.Text)?.text
+        if (!text.isNullOrBlank()) return text
     }
-    return drop(firstAgentModeBlockIndex + 1)
-        .filterIsInstance<AssistantResponseBlock.Text>()
-        .lastOrNull { it.text.isNotBlank() }
-        ?.text
+    return null
 }
 
-private fun List<AssistantResponseBlock>.latestReasoningStatusAfterTool(
-    predicate: (ChatToolInvocation) -> Boolean,
-): String {
-    val firstToolBlock = indexOfFirst { block ->
-        when (block) {
-            is AssistantResponseBlock.ToolGroup -> block.toolInvocations.any(predicate)
-            is AssistantResponseBlock.Reasoning -> block.trace.toolInvocations.any(predicate)
-            is AssistantResponseBlock.Text -> false
-            is AssistantResponseBlock.Status -> false
-        }
-    }
+private fun List<AssistantResponseBlock>.latestReasoningStatusAfter(firstToolBlock: Int): String {
     if (firstToolBlock < 0) return ""
-    return drop(firstToolBlock).asReversed().firstNotNullOfOrNull { block ->
-        val trace = (block as? AssistantResponseBlock.Reasoning)?.trace ?: return@firstNotNullOfOrNull null
-        trace.latestStatusText.ifBlank {
+    for (index in lastIndex downTo firstToolBlock) {
+        val trace = (get(index) as? AssistantResponseBlock.Reasoning)?.trace ?: continue
+        val status = trace.latestStatusText.ifBlank {
             trace.chunks.lastOrNull { it.detail.isNotBlank() || it.title.isNotBlank() }
                 ?.let { it.detail.ifBlank(it::title) }
                 .orEmpty()
-        }.takeIf(String::isNotBlank)
-    }.orEmpty()
+        }
+        if (status.isNotBlank()) return status
+    }
+    return ""
 }
 
 private fun List<AssistantResponseBlock>.visibleText(): String =
@@ -2276,6 +2508,8 @@ private fun PendingSessionInputBubble(
 
 @Composable
 private fun ConversationComposerOverlay(
+    modelControl: @Composable (Modifier) -> Unit,
+    quotaAccount: LlmProviderConfig?,
     modifier: Modifier = Modifier,
     conversationStateKey: String,
     onBodyHeightChanged: (Int) -> Unit,
@@ -2304,6 +2538,7 @@ private fun ConversationComposerOverlay(
     onSetChromeSelected: (Boolean) -> Unit,
     onCancelEdit: () -> Unit,
     onPickImages: () -> Unit,
+    onCapturePhoto: (() -> Unit)? = null,
     onPickFiles: () -> Unit,
     onRequestTermuxPermission: () -> Unit,
     onOpenAppPermissions: () -> Unit,
@@ -2345,6 +2580,8 @@ private fun ConversationComposerOverlay(
                 )
                 key(conversationStateKey) {
                     ConversationComposerBar(
+                        modelControl = modelControl,
+                    quotaAccount = quotaAccount,
                     conversationStateKey = conversationStateKey,
                     value = value,
                     attachments = attachments,
@@ -2371,6 +2608,7 @@ private fun ConversationComposerOverlay(
                     onSetChromeSelected = onSetChromeSelected,
                     onCancelEdit = onCancelEdit,
                     onPickImages = onPickImages,
+                    onCapturePhoto = onCapturePhoto,
                     onPickFiles = onPickFiles,
                     onRequestTermuxPermission = onRequestTermuxPermission,
                     onOpenAppPermissions = onOpenAppPermissions,
@@ -2384,7 +2622,7 @@ private fun ConversationComposerOverlay(
                     onFocusChanged = onFocusChanged,
                     onSend = onSend,
                     onQueueFollowUp = onQueueFollowUp,
-                        onSteerFollowUp = onSteerFollowUp,
+                    onSteerFollowUp = onSteerFollowUp,
                     )
                 }
             }
@@ -2394,6 +2632,8 @@ private fun ConversationComposerOverlay(
 
 @Composable
 private fun ConversationComposerBar(
+    modelControl: @Composable (Modifier) -> Unit,
+    quotaAccount: LlmProviderConfig?,
     modifier: Modifier = Modifier,
     conversationStateKey: String,
     value: String,
@@ -2421,6 +2661,7 @@ private fun ConversationComposerBar(
     onSetChromeSelected: (Boolean) -> Unit,
     onCancelEdit: () -> Unit,
     onPickImages: () -> Unit,
+    onCapturePhoto: (() -> Unit)? = null,
     onPickFiles: () -> Unit,
     onRequestTermuxPermission: () -> Unit,
     onOpenAppPermissions: () -> Unit,
@@ -2506,8 +2747,7 @@ private fun ConversationComposerBar(
         onValueChange(next)
     }
     val canSendDraft = attachments.all { it.workspaceState == AttachmentWorkspaceState.Ready }
-    val showPauseButton = isSending && !hasDraft
-    val showSubmitButton = !isSending || hasDraft
+    val showPauseButton = isSending && (!hasDraft || !canSendDraft)
     val keepPlusSeparated = value.isNotBlank() || hasComposerActionTray
     val plusSeparated = keepPlusSeparated || (textFieldFocused && imeVisible)
     val explicitTextLineCount = if (value.isBlank()) {
@@ -2531,16 +2771,8 @@ private fun ConversationComposerBar(
             trim = LineHeightStyle.Trim.Both,
         ),
     )
-    val fieldTopPadding = when {
-        hasComposerActionTray -> 12.dp
-        isMultilineComposer -> 12.dp
-        else -> 8.dp
-    }
-    val fieldBottomPadding = when {
-        hasComposerActionTray -> 12.dp
-        isMultilineComposer -> 12.dp
-        else -> 8.dp
-    }
+    val fieldTopPadding = if (hasComposerActionTray || isMultilineComposer) 12.dp else 8.dp
+    val fieldBottomPadding = 6.dp
     LaunchedEffect(plusSeparated) {
         onFocusChanged(plusSeparated)
     }
@@ -2548,43 +2780,11 @@ private fun ConversationComposerBar(
         attachmentMenuExpanded = false
         action()
     }
-    val composerHorizontalPadding by animateDpAsState(
-        targetValue = when {
-            plusSeparated -> 14.dp
-            hasComposerActionTray -> 18.dp
-            else -> 30.dp
-        },
-        animationSpec = tween(durationMillis = 260, easing = ChatGptMotionEasing),
-        label = "composer_horizontal_padding",
-    )
-    val fieldStartPadding by animateDpAsState(
-        targetValue = if (plusSeparated) 50.dp else 0.dp,
-        animationSpec = tween(durationMillis = 260, easing = ChatGptMotionEasing),
-        label = "composer_field_start",
-    )
-    val fieldContentStartPadding by animateDpAsState(
-        targetValue = if (plusSeparated) 18.dp else 52.dp,
-        animationSpec = tween(durationMillis = 260, easing = ChatGptMotionEasing),
-        label = "composer_field_content_start",
-    )
-    val fieldMinHeight by animateDpAsState(
-        targetValue = maxOf(
-            if (plusSeparated) 56.dp else 50.dp,
-            measuredTextHeight + fieldTopPadding + fieldBottomPadding,
-        ),
-        animationSpec = tween(durationMillis = 260, easing = ChatGptMotionEasing),
-        label = "composer_field_min_height",
-    )
-    val plusShadowElevation by animateDpAsState(
-        targetValue = if (plusSeparated) 10.dp else 0.dp,
-        animationSpec = tween(durationMillis = 260, easing = ChatGptMotionEasing),
-        label = "composer_plus_shadow",
-    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = composerHorizontalPadding),
+            .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (showTermuxSetupNotice) {
@@ -2655,10 +2855,8 @@ private fun ConversationComposerBar(
             )
         }
 
-        val fieldShape = if (plusSeparated) ComposerFocusedCardShape else ComposerCardShape
-        val fieldControlAlignment = if (isMultilineComposer) Alignment.Bottom else Alignment.CenterVertically
+        val fieldShape = ComposerFocusedCardShape
         val fieldTextAlignment = if (isMultilineComposer) Alignment.TopStart else Alignment.CenterStart
-        val plusButtonAlignment = if (isMultilineComposer || hasComposerActionTray) Alignment.BottomStart else Alignment.CenterStart
         Box(
             modifier = Modifier
                 .fillMaxWidth(),
@@ -2666,7 +2864,6 @@ private fun ConversationComposerBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = fieldStartPadding)
             ) {
                 Box(
                     modifier = Modifier
@@ -2682,14 +2879,13 @@ private fun ConversationComposerBar(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = fieldMinHeight)
                         .animateContentSize(
                             animationSpec = tween(durationMillis = 320, easing = ChatGptMotionEasing),
                         )
                         .clip(fieldShape)
                         .background(AetherSurface)
                         .padding(
-                            start = fieldContentStartPadding,
+                            start = 12.dp,
                             end = 8.dp,
                             top = fieldTopPadding,
                             bottom = fieldBottomPadding,
@@ -2731,7 +2927,7 @@ private fun ConversationComposerBar(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = fieldControlAlignment,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             modifier = Modifier
@@ -2781,14 +2977,19 @@ private fun ConversationComposerBar(
                                 cursorBrush = SolidColor(AetherOnSurface),
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 35.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        modelControl(Modifier.weight(1f))
+                        ComposerQuotaButton(quotaAccount)
                         if (showPauseButton) {
                             ComposerPauseButton(
                                 onClick = onPauseGeneration,
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
-                        if (showSubmitButton) {
+                        } else {
                             Box {
                                 ComposerSubmitButton(
                                     hasDraft = hasDraft,
@@ -2861,25 +3062,34 @@ private fun ConversationComposerBar(
                                                         onQueueFollowUp()
                                                     },
                                                 )
+                                                ComposerPlusMenuRow(
+                                                    title = stringResource(R.string.composer_stop_response),
+                                                    icon = Icons.Rounded.Close,
+                                                    iconTint = AetherOnSurface,
+                                                    iconContainerColor = AetherSurfaceHigh,
+                                                    onClick = {
+                                                        followUpMenuExpanded = false
+                                                        onPauseGeneration()
+                                                    },
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+
                     }
                 }
             }
 
             Box(
-                modifier = Modifier.align(plusButtonAlignment)
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = fieldBottomPadding)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .shadow(plusShadowElevation, CircleShape, ambientColor = ChatGptControlShadow, spotColor = ChatGptControlShadow)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(if (plusSeparated) AetherSurface else Color.Transparent)
                         .clickable(onClick = { attachmentMenuExpanded = !attachmentMenuExpanded }),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -2933,6 +3143,15 @@ private fun ConversationComposerBar(
                                         .padding(horizontal = 12.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
+                                    if (onCapturePhoto != null) ComposerPlusMenuRow(
+                                        title = stringResource(R.string.composer_camera_capture),
+                                        icon = Icons.Rounded.PhotoCamera,
+                                        iconTint = AetherOnSurface,
+                                        iconContainerColor = AetherSurfaceHigh,
+                                        onClick = {
+                                            runAfterAttachmentMenuDismiss(onCapturePhoto)
+                                        },
+                                    )
                                     ComposerPlusMenuRow(
                                         title = stringResource(R.string.chat_photos),
                                         icon = Icons.Rounded.Image,
@@ -3051,11 +3270,13 @@ private fun ConversationComposerBar(
 private fun ComposerPauseButton(
     onClick: () -> Unit,
 ) {
+    val stopLabel = stringResource(R.string.composer_stop_response)
     Box(
         modifier = Modifier
             .size(38.dp)
             .clip(CircleShape)
             .background(ChatGptPurple)
+            .semantics { contentDescription = stopLabel }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -1,3 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import java.util.Properties
 import groovy.json.JsonOutput
 import com.posthog.android.PostHogCliExecTask
@@ -101,6 +105,16 @@ abstract class SyncGeneratedSourceDirectory : Sync() {
 
     init {
         into(outputDirectory)
+    }
+}
+
+abstract class FilterAndroidShowcaseAssets : SyncGeneratedSourceDirectory() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val inputDirectory: DirectoryProperty
+
+    init {
+        from(inputDirectory)
     }
 }
 
@@ -383,6 +397,17 @@ val copyPreinstalledExtensions = tasks.register<SyncGeneratedSourceDirectory>("c
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        val keepsAndroidShowcase = variant.buildType == "demo"
+        val filteredAssets = tasks.register<FilterAndroidShowcaseAssets>(
+            "filter${variant.name.replaceFirstChar { it.uppercase() }}ShowcaseAssets",
+        ) {
+            outputDirectory.set(layout.buildDirectory.dir("intermediates/filteredShowcaseAssets/${variant.name}"))
+            exclude("**/files/showcase/catalog-ios.json")
+            if (!keepsAndroidShowcase) exclude("**/files/showcase/catalog.json")
+        }
+        variant.artifacts.use(filteredAssets)
+            .wiredWithDirectories(FilterAndroidShowcaseAssets::inputDirectory, FilterAndroidShowcaseAssets::outputDirectory)
+            .toTransform(SingleArtifact.ASSETS)
         variant.sources.assets?.addGeneratedSourceDirectory(
             copyPiBridgeAsset,
             SyncGeneratedSourceDirectory::outputDirectory,

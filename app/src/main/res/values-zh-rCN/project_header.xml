@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="project_header_new_here">在本工作区新建</string>
+    <string name="project_header_new_unbound">无工作区新建</string>
+    <string name="project_header_draft_blocked">请等附件导入完成，或先处理一份已保留的草稿，再新建对话。</string>
+</resources>

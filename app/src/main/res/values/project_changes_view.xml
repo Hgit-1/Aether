@@ -1,0 +1,15 @@
+<resources>
+    <string name="project_changes_title">Changes</string>
+    <string name="project_changes_files">Changed files (%1$d)</string>
+    <string name="project_changes_filter">Filter files…</string>
+    <string name="project_changes_use_unified">Unified</string>
+    <string name="project_changes_use_split">Split</string>
+    <string name="project_changes_before">Before</string>
+    <string name="project_changes_after">After</string>
+    <string name="project_changes_empty">No working-tree changes to show.</string>
+    <string name="project_changes_no_matches">No matching files.</string>
+    <string name="project_changes_no_hunk">There is no text patch for this file.</string>
+    <string name="project_changes_untracked">Untracked file. Open it in Files to view its contents.</string>
+    <string name="project_changes_limited">Showing a limited preview. Line counts reflect the visible patch.</string>
+    <string name="project_changes_previous_path">Previously: %1$s</string>
+</resources>

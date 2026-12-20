@@ -1,0 +1,24 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="workspace_file_edit">Edit</string>
+    <string name="workspace_file_actions">File actions</string>
+    <string name="workspace_file_rename">Rename</string>
+    <string name="workspace_file_share">Share file…</string>
+    <string name="workspace_file_share_failed">Could not share this file. It may be unavailable or exceed the 96 MiB share limit.</string>
+    <string name="workspace_file_saved">Changes saved.</string>
+    <string name="workspace_file_save">Save</string>
+    <string name="workspace_file_name">New file name</string>
+    <string name="workspace_file_name_invalid">Enter one file name, without path separators. The limit is 255 UTF-8 bytes.</string>
+    <string name="workspace_file_rename_scope">Rename %1$s in its current folder.</string>
+    <string name="workspace_file_exists">That name is already in use. No file was replaced.</string>
+    <string name="workspace_file_rename_failed">Could not rename this file. Refresh the folder and try again.</string>
+    <string name="workspace_file_text_only">Editing supports UTF-8 text files up to 64 KiB.</string>
+    <string name="workspace_file_read_failed">Could not load the file for editing.</string>
+    <string name="workspace_file_edit_limit">This change would exceed the 64 KiB editing limit.</string>
+    <string name="workspace_file_conflict">The file changed on disk. Your edit is still here and nothing was overwritten. Copy your changes, then reopen the file to edit its latest version.</string>
+    <string name="workspace_file_write_failed">Could not save this edit. Your draft is still here.</string>
+    <string name="workspace_file_contents">File contents</string>
+    <string name="workspace_file_discard">Discard edits</string>
+    <string name="workspace_file_discard_message">Unsaved edits will be lost. The file on disk will not change.</string>
+    <string name="workspace_file_keep_editing">Keep editing</string>
+</resources>
