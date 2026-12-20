@@ -27,8 +27,8 @@ class ProjectViewerTest {
     @Test
     fun webInputDefaultsToHttpsAndAcceptsHttp() {
         assertEquals("https://example.org/docs", projectViewerWebUrl(" example.org/docs "))
-        assertEquals("http://192.0.2.118:5244", projectViewerWebUrl("192.0.2.118:5244"))
-        assertEquals("https://192.0.2.118:5244/", projectViewerWebUrl("https://192.0.2.118:5244/"))
+        assertEquals("http://10.42.0.7:5244", projectViewerWebUrl("10.42.0.7:5244"))
+        assertEquals("https://10.42.0.7:5244/", projectViewerWebUrl("https://10.42.0.7:5244/"))
         assertEquals("http://localhost:8080/dev", projectViewerWebUrl("http://localhost:8080/dev"))
         assertEquals("https://example.org/%E4%B8%AD", projectViewerWebUrl("https://example.org/中"))
     }
