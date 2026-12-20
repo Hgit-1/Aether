@@ -1,0 +1,63 @@
+name: Attach iOS preview to release
+
+on:
+  workflow_run:
+    workflows: [Build iOS preview IPA]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Find explicitly opted-in preview release
+        id: release
+        shell: bash
+        run: |
+          link="https://github.com/$GH_REPO/actions/runs/$RUN_ID"
+          tag="$(gh api "repos/$GH_REPO/releases?per_page=100" | jq -r \
+            --arg sha "$SOURCE_SHA" --arg link "$link" \
+            'map(select(.prerelease and .target_commitish == $sha and ((.body // "") | contains($link)))) | if length == 1 then .[0].tag_name else empty end')"
+          if [[ "$tag" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,90}$ ]]; then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify and attach matching unsigned device build
+        if: steps.release.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf -- "$stage"' EXIT
+          gh run download "$RUN_ID" --name Aether-iOS-unsigned --dir "$stage"
+          source="$stage/Aether-ios-unsigned-${SOURCE_SHA::12}.ipa"
+          test -f "$source"
+          unzip -tq "$source"
+          python3 - "$source" <<'PY'
+          import plistlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as ipa:
+              prefix = "Payload/Aether.app/"
+              info = plistlib.loads(ipa.read(prefix + "Info.plist"))
+              assert "iPhoneOS" in info["CFBundleSupportedPlatforms"]
+              assert "/" not in info["CFBundleExecutable"]
+              assert prefix + info["CFBundleExecutable"] in ipa.namelist()
+              assert prefix + "embedded.mobileprovision" not in ipa.namelist()
+          PY
+          name="Aether-${RELEASE_TAG#v}-ios-unsigned.ipa"
+          mv -- "$source" "$stage/$name"
+          (cd "$stage"; sha256sum "$name" > "$name.sha256")
+          gh release upload "$RELEASE_TAG" "$stage/$name" "$stage/$name.sha256"
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.name | endswith("ios-unsigned.ipa")) | {name,size,state}'
