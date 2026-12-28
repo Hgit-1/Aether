@@ -11,6 +11,7 @@ import com.zhousl.aether.data.normalizeLlmUserAgent
 import com.zhousl.aether.data.platformCurrentTimeMillis
 import com.zhousl.aether.data.platformDefaultSystemPrompt
 import com.zhousl.aether.data.platformRandomUuid
+import com.zhousl.aether.data.promptCacheHitRate
 import com.zhousl.aether.runtime.SharedPiBridgeClient
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.cancelAndJoin
@@ -87,7 +88,14 @@ data class SharedPiUsage(
     val cacheWriteTokensAvailable: Boolean = true,
     val outputDurationMillisAvailable: Boolean = true,
     val requestCount: Int = 1,
-)
+) {
+    val cacheHitRate: Double?
+        get() = promptCacheHitRate(
+            inputTokens.takeIf { inputTokensAvailable },
+            cachedInputTokens.takeIf { cachedInputTokensAvailable },
+            cacheWriteTokens.takeIf { cacheWriteTokensAvailable },
+        )
+}
 
 data class SharedPiStreamingStatus(
     val text: String,

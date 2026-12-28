@@ -64,6 +64,7 @@ class SharedUsageStatisticsTest {
         assertEquals(7, report.reasoningTokens)
         assertEquals(10, report.cachedInputTokens)
         assertEquals(10, report.cacheWriteTokens)
+        assertEquals(10.0 / 60.0, report.cacheHitRate!!, 0.0000001)
         assertEquals(75, report.largestTurnTokens)
         assertEquals(53, report.averageTurnTokens)
         assertEquals(10.0, report.averageOutputTokensPerSecond!!, 0.0000001)
@@ -229,6 +230,35 @@ class SharedUsageStatisticsTest {
 
         assertEquals(50.0, report.averageOutputTokensPerSecond!!, 0.0000001)
         assertEquals(50.0, report.recentSpeedSamples.single().tokensPerSecond, 0.0000001)
+    }
+
+    @Test
+    fun cacheHitRateIsUnavailableWithoutPromptTokens() {
+        val report = buildSharedUsageStatisticsReport(sessions = emptyList(), nowMillis = 10_000)
+
+        assertEquals(null, report.cacheHitRate)
+    }
+
+    @Test
+    fun cacheHitRateExcludesEstimatesAndWeightsOnlyReportedPrompts() {
+        fun report(vararg usages: PersistedChatUsage) = buildSharedUsageStatisticsReport(
+            sessions = listOf(session("mixed", usages.mapIndexed { index, usage ->
+                message("a$index", fromUser = false, timestamp = 0, usage = usage)
+            })),
+            nowMillis = 10_000,
+            recentDates = emptyList(),
+        )
+
+        val estimate = PersistedChatUsage(inputTokens = 500, cachedInputTokensAvailable = false)
+        val partial = PersistedChatUsage(cachedInputTokens = 900, inputTokensAvailable = false)
+        val miss = PersistedChatUsage(inputTokens = 60, cachedInputTokens = 0)
+        val hit = PersistedChatUsage(
+            inputTokens = 10, cachedInputTokens = 30, cacheWriteTokens = 500, cacheWriteTokensAvailable = false,
+        )
+
+        assertEquals(null, report(estimate, partial).cacheHitRate)
+        assertEquals(0.0, report(miss).cacheHitRate)
+        assertEquals(0.3, report(estimate, partial, miss, hit).cacheHitRate)
     }
 
     private fun session(id: String, messages: List<PersistedChatMessage>) = PersistedChatSession(

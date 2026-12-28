@@ -13,7 +13,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.ksp)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.posthog.android)
 }
@@ -46,7 +45,7 @@ val appVersionName = providers.gradleProperty("aether.versionName")
     .orNull
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
-    ?: "2.1.7"
+    ?: "2.1.8"
 val piBridgeProjectDir = rootProject.layout.projectDirectory.dir("pi-bridge")
 val piBridgeGeneratedAssetsDir = layout.buildDirectory.dir("generated/assets/piBridge")
 val preinstalledExtensionsDir = rootProject.layout.projectDirectory.dir("extensions")
@@ -128,7 +127,7 @@ android {
         // Alpine/Termux-style local runtimes install executable ELF files into app-private
         // storage. Android blocks execve() from that location for targetSdk >= 29.
         targetSdk = 28
-        versionCode = 11
+        versionCode = 12
         versionName = appVersionName
 
         ndk {
@@ -239,14 +238,8 @@ android {
     }
 
     sourceSets {
-        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        getByName("androidTest").assets.srcDir(rootProject.file("shared/schemas"))
     }
-}
-
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-    arg("room.incremental", "true")
-    arg("room.generateKotlin", "true")
 }
 
 kotlin {
@@ -270,7 +263,6 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
@@ -343,12 +335,16 @@ val copySharedComposeResources = tasks.register<SyncGeneratedSourceDirectory>("c
     from(sharedComposeResourcesDir) {
         include("values*/**")
     }
-    // Escape apostrophes in shared i18n strings for Android's resource parser.
+    // Android's resource parser requires unescaped apostrophes to be escaped.
+    // Leave XML markup intact while escaping text on every line, including
+    // continuation lines of multiline values and apostrophes written as entities.
+    val markupOrApostrophe = Regex("""<[^>]*>|\\*('|&apos;|&#39;|&#x27;)""")
     filter { line ->
-        if (line.trimStart().startsWith("<string ")) {
-            line.replace("'", "\\'").replace("&apos;", "\\'")
-        } else {
-            line
+        markupOrApostrophe.replace(line) { match ->
+            if (match.value.startsWith("<")) match.value else {
+                val slashes = match.value.takeWhile { it == '\\' }
+                slashes + (if (slashes.length % 2 == 0) "\\" else "") + "'"
+            }
         }
     }
     includeEmptyDirs = false

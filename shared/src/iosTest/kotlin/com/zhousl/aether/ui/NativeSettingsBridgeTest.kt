@@ -50,6 +50,7 @@ class NativeSettingsBridgeTest {
                 settings = AppSettings(
                     language = AppLanguage.SimplifiedChinese,
                     themeMode = AppThemeMode.Dark,
+                    showChatSessionStats = false,
                 ),
                 providerConfigs = emptyList(),
                 installedSkills = emptyList(),
@@ -107,6 +108,7 @@ class NativeSettingsBridgeTest {
 
         assertEquals("zh-CN", snapshot["settings"]!!.jsonObject["language"]!!.jsonPrimitive.content)
         assertEquals("dark", snapshot["settings"]!!.jsonObject["themeMode"]!!.jsonPrimitive.content)
+        assertEquals("false", snapshot["settings"]!!.jsonObject["showChatSessionStats"]!!.jsonPrimitive.content)
         assertEquals("demo:settings", snapshot["extensionSettings"]!!.jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content)
         val hiddenCategory = snapshot["extensionSettings"]!!.jsonArray.single().jsonObject["categories"]!!
             .jsonArray.single().jsonObject
@@ -128,6 +130,7 @@ class NativeSettingsBridgeTest {
                 mapOf(
                     "language" to JsonPrimitive("fa"),
                     "themeMode" to JsonPrimitive("light"),
+                    "showChatSessionStats" to JsonPrimitive(false),
                     "llmInactivityReconnectTimeoutSeconds" to JsonPrimitive(1),
                     "keepTasksRunningInBackground" to JsonPrimitive(false),
                     "defaultChatModelKey" to JsonPrimitive("provider:model"),
@@ -140,6 +143,7 @@ class NativeSettingsBridgeTest {
 
         assertEquals(AppLanguage.Persian, updated.language)
         assertEquals(AppThemeMode.Light, updated.themeMode)
+        assertFalse(updated.showChatSessionStats)
         assertEquals(30, updated.llmInactivityReconnectTimeoutSeconds)
         assertFalse(updated.keepTasksRunningInBackground)
         assertEquals("Keep me", updated.systemPrompt)
@@ -316,9 +320,27 @@ class NativeSettingsBridgeTest {
     }
 
     @Test
+    fun snapshotOmitsUnavailableCacheHitRateAndKeepsAnExplicitZero() {
+        fun snapshot(cacheHitRate: Double?) = Json.parseToJsonElement(
+            buildNativeSettingsSnapshot(
+                settings = AppSettings(),
+                providerConfigs = emptyList(),
+                installedSkills = emptyList(),
+                extensionSnapshot = SharedAetherExtensionSnapshot(),
+                capabilities = PlatformCapabilities.Ios,
+                statistics = com.zhousl.aether.data.SharedUsageStatisticsReport(cacheHitRate = cacheHitRate),
+            )
+        ).jsonObject
+
+        assertFalse("cacheHitRate" in snapshot(null)["statistics"]!!.jsonObject)
+        assertEquals("0.0", snapshot(0.0)["statistics"]!!.jsonObject["cacheHitRate"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun snapshotExportsCompleteStatisticsAndAlpineState() {
         val statistics = com.zhousl.aether.data.SharedUsageStatisticsReport(
             totalTokens = 100,
+            inputTokens = 51,
             averageTurnTokens = 50,
             cachedInputTokens = 7,
             cacheWriteTokens = 42,
@@ -344,6 +366,7 @@ class NativeSettingsBridgeTest {
         assertEquals("50", snapshot["statistics"]!!.jsonObject["averageTurnTokens"]!!.jsonPrimitive.content)
         assertEquals("7", snapshot["statistics"]!!.jsonObject["cachedInputTokens"]!!.jsonPrimitive.content)
         assertEquals("42", snapshot["statistics"]!!.jsonObject["cacheWriteTokens"]!!.jsonPrimitive.content)
+        assertEquals("0.07", snapshot["statistics"]!!.jsonObject["cacheHitRate"]!!.jsonPrimitive.content)
         assertEquals(1, snapshot["statistics"]!!.jsonObject["allDailyTokenUsage"]!!.jsonArray.size)
         assertEquals(1, snapshot["statistics"]!!.jsonObject["recentSpeedSamples"]!!.jsonArray.size)
         assertTrue(snapshot["alpine"]!!.jsonObject["ready"]!!.jsonPrimitive.content.toBoolean())

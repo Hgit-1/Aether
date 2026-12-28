@@ -4,6 +4,8 @@ import com.zhousl.aether.data.PiExtensionLoadOptions
 import com.zhousl.aether.data.AetherDiagnosticLogger
 import com.zhousl.aether.data.DiagnosticRedactor
 import com.zhousl.aether.data.classifyPiBridgeStderrLevel
+import com.zhousl.aether.data.runCatchingCancellable
+import com.zhousl.aether.data.runCatchingCancellable
 import com.zhousl.aether.runtime.AlpineRuntime
 import com.zhousl.aether.runtime.PiNodeRuntimeSetup
 import kotlin.coroutines.cancellation.CancellationException
@@ -41,9 +43,9 @@ private const val PiBridgeWasmGuestPath = "$PiBridgeGuestDirectory/photon_rs_bg.
 private const val PiBridgeWorkingDirectory = "/root/.aether/pi-bridge"
 private const val PiBridgeNodeMinVersion = PiNodeRuntimeSetup.minimumVersion
 private const val PiBridgeVersion = "2.0.0-alpha.0"
-private const val PiAiVersion = "1.3.0"
-private const val PiAgentCoreVersion = "1.3.0"
-private const val PiCodingAgentVersion = "1.3.0"
+private const val PiAiVersion = "1.11.0"
+private const val PiAgentCoreVersion = "1.11.0"
+private const val PiCodingAgentVersion = "1.11.0"
 private const val PiBridgeRequestTimeoutMillis = 10 * 60 * 1000L
 private const val PiBridgeOAuthTimeoutMillis = 15 * 60 * 1000L
 private const val PiBridgePingTimeoutMillis = 15_000L
@@ -994,7 +996,7 @@ class PiKernelBridge(
             logBridgeEventFrame(frame, processGeneration)
             if (frame.event == "assistant_retry") {
                 eventScope.launch {
-                    runCatching { alpineRuntime.refreshGuestResolvConf() }
+                    runCatchingCancellable { alpineRuntime.refreshGuestResolvConf() }
                 }
             }
         }

@@ -130,6 +130,21 @@ class BridgeClient {
     this.child.stdin.end();
     if (!this.child.killed) this.child.kill();
   }
+
+  async closeInputAndWait(timeoutMs = 3_000) {
+    activeClients.delete(this);
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.child.kill();
+        reject(new Error(`Bridge did not exit after stdin EOF: ${this.stderr}`));
+      }, timeoutMs);
+      this.child.once("exit", (code, signal) => {
+        clearTimeout(timeout);
+        resolve({ code, signal });
+      });
+      this.child.stdin.end();
+    });
+  }
 }
 
 afterEach(async () => {
@@ -973,6 +988,63 @@ export default defineAetherExtension((aether) => {
   }
 });
 
+test("exits promptly on stdin EOF while an Aether host call is pending", async () => {
+  for (const bridgePath of ["dist/bridge.mjs", "dist/extension-bridge.mjs"]) {
+    const home = await mkdtemp(join(tmpdir(), "aether-host-eof-"));
+    const extensionDirectory = join(home, ".aether", "extensions", "pending-host");
+    await mkdir(extensionDirectory, { recursive: true });
+    await writeFile(
+      join(extensionDirectory, "package.json"),
+      JSON.stringify({
+        name: "aether-pending-host",
+        version: "1.0.0",
+        aether: { extensions: ["./index.ts"] },
+      }),
+      "utf8",
+    );
+    await writeFile(
+      join(extensionDirectory, "index.ts"),
+      `
+import { defineAetherExtension } from "@aether/extension-api";
+export default defineAetherExtension((aether) => {
+  aether.registerAction("notify", () => aether.host.invoke("app.notify", { message: "pending" }));
+});
+`,
+      "utf8",
+    );
+
+    const client = new BridgeClient({ HOME: home, USERPROFILE: home }, bridgePath);
+    try {
+      const waitForEvent = async (stage, predicate) => {
+        try {
+          return await client.waitForEvent(predicate);
+        } catch (error) {
+          const events = client.events.map((frame) => `${frame.id}:${frame.event}`).join(", ");
+          throw new Error(`${bridgePath}: ${stage}; events=${events}`, { cause: error });
+        }
+      };
+      const loaded = await client.request("eof-load", "reload_aether_extensions");
+      client.send("eof-subscriber", "subscribe_aether_extensions");
+      await waitForEvent("subscription",
+        (frame) => frame.id === "eof-subscriber" && frame.event === "aether_invalidated" && frame.payload.subscribed,
+      );
+      client.send("eof-action", "invoke_aether_extension_action", {
+        extension_id: loaded.snapshot.extensions[0].id,
+        action: "notify",
+        args: {},
+      });
+      await waitForEvent("host call",
+        (frame) => frame.event === "aether_host_call",
+      );
+
+      await client.closeInputAndWait();
+    } finally {
+      await client.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
 function fauxConfig(overrides = {}) {
   return {
     provider_type: "faux",
@@ -1130,21 +1202,23 @@ async function createOpenAIResponsesServer() {
   };
 }
 
-function openAIFetchRedirectEnvironment(targetBaseUrl) {
+function fetchRedirectEnvironment(targetBaseUrl, hostnames) {
   const preloadSource = `
-const targetOrigin = process.env.AETHER_TEST_OPENAI_REDIRECT_ORIGIN;
-if (!targetOrigin) throw new Error("AETHER_TEST_OPENAI_REDIRECT_ORIGIN is required.");
+const targetOrigin = process.env.AETHER_TEST_REDIRECT_ORIGIN;
+if (!targetOrigin) throw new Error("AETHER_TEST_REDIRECT_ORIGIN is required.");
+const hostnames = new Set(process.env.AETHER_TEST_REDIRECT_HOSTNAMES.split(","));
 const originalFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const rawUrl = typeof input === "string" || input instanceof URL ? String(input) : input.url;
   const url = new URL(rawUrl);
-  if (url.hostname !== "api.openai.com") return originalFetch(input, init);
+  if (!hostnames.has(url.hostname)) return originalFetch(input, init);
   return originalFetch(new URL(url.pathname + url.search, targetOrigin), init);
 };
 `;
   const preloadSpecifier = `data:text/javascript,${encodeURIComponent(preloadSource)}`;
   return {
-    AETHER_TEST_OPENAI_REDIRECT_ORIGIN: new URL(targetBaseUrl).origin,
+    AETHER_TEST_REDIRECT_ORIGIN: new URL(targetBaseUrl).origin,
+    AETHER_TEST_REDIRECT_HOSTNAMES: hostnames.join(","),
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${preloadSpecifier}`.trim(),
   };
 }
@@ -1192,9 +1266,9 @@ test("reports pinned bridge and Pi versions", async () => {
     const ping = await client.request("ping-1", "ping");
 
     assert.equal(ping.bridge_version, "2.0.0-alpha.0");
-    assert.equal(ping.pi_ai_version, "1.3.0");
-    assert.equal(ping.pi_agent_core_version, "1.3.0");
-    assert.equal(ping.pi_coding_agent_version, "1.3.0");
+    assert.equal(ping.pi_ai_version, "1.11.0");
+    assert.equal(ping.pi_agent_core_version, "1.11.0");
+    assert.equal(ping.pi_coding_agent_version, "1.11.0");
     assert.match(ping.node_version, /^v\d+\./);
   }
 });
@@ -2835,6 +2909,62 @@ test("accepts arbitrary manual model IDs for a built-in provider", async (t) => 
   assert.equal(receivedRequest.body.service_tier, "ultrafast");
 });
 
+test("routes built-in models on a default base URL to the matching provider endpoint", async (t) => {
+  const requestedPaths = [];
+  const server = createServer((request, response) => {
+    requestedPaths.push(request.url);
+    request.resume();
+    request.on("end", () => {
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "expected test failure" } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+
+  const client = new BridgeClient(
+    fetchRedirectEnvironment(`http://127.0.0.1:${address.port}`, ["openrouter.ai", "api.fireworks.ai"]),
+  );
+  t.after(() => client.close());
+
+  const cases = [
+    // Not in Pi's catalog yet, as with a model picked from the live model list.
+    ["openrouter", "https://openrouter.ai/api/v1", "vendor/unreleased-model", "/api/v1/chat/completions"],
+    // Catalog models whose endpoint differs from the provider's default base URL.
+    ["openrouter", "https://openrouter.ai/api/v1/", "anthropic/claude-sonnet-5", "/api/v1/messages"],
+    [
+      "fireworks",
+      "https://api.fireworks.ai/inference",
+      "accounts/fireworks/models/glm-5p3",
+      "/inference/v1/chat/completions",
+    ],
+  ];
+  for (const [index, [providerId, baseUrl, modelId]] of cases.entries()) {
+    await client.request(`default-base-url-${index}`, "complete_once", {
+      model_config: {
+        provider_type: "builtin",
+        provider_config_id: `default-base-url-${providerId}`,
+        pi_provider_id: providerId,
+        pi_api: "builtin",
+        model_id: modelId,
+        base_url: baseUrl,
+        api_key: "secret-key",
+        max_retries: 0,
+      },
+      system_prompt: "Reply briefly.",
+      messages: [userMessage("hello")],
+      stream: false,
+    });
+  }
+
+  assert.deepEqual(
+    requestedPaths.map((path) => path.split("?")[0]),
+    cases.map((testCase) => testCase[3]),
+  );
+});
+
 test("omits explicit cache mode for custom OpenAI Responses endpoints", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "aether-custom-responses-"));
   const api = await createOpenAIResponsesServer();
@@ -2876,7 +3006,7 @@ test("preserves explicit cache mode for the official OpenAI Responses endpoint",
   const client = new BridgeClient({
     HOME: home,
     USERPROFILE: home,
-    ...openAIFetchRedirectEnvironment(api.baseUrl),
+    ...fetchRedirectEnvironment(api.baseUrl, ["api.openai.com"]),
   });
   t.after(async () => {
     await client.close();
@@ -2919,9 +3049,10 @@ test("lists every built-in Pi provider and its model catalog", async () => {
   const catalog = await client.request("providers", "list_providers");
   const providers = catalog.providers;
 
-  // 42 bundled Pi providers minus the classifier-only typesafe provider.
-  assert.equal(providers.length, 41);
-  assert.equal(new Set(providers.map((provider) => provider.id)).size, 41);
+  // 44 bundled Pi providers minus the classifier-only typesafe provider and
+  // google-ai-ultra (excluded from builtinProviders; requires an app-specific Google client).
+  assert.equal(providers.length, 42);
+  assert.equal(new Set(providers.map((provider) => provider.id)).size, providers.length);
   assert.ok(providers.every((provider) => provider.models.length > 0));
   assert.ok(providers.every((provider) => provider.models.every((model) => model.id)));
 

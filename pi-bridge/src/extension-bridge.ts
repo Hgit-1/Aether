@@ -21,9 +21,9 @@ import { reserveProtocolStdout, writeProtocolFrame } from "./protocol-output.js"
 reserveProtocolStdout();
 
 const BRIDGE_VERSION = "2.0.0-alpha.0";
-const PI_AI_VERSION = "1.3.0";
-const PI_AGENT_CORE_VERSION = "1.3.0";
-const PI_CODING_AGENT_VERSION = "1.3.0";
+const PI_AI_VERSION = "1.11.0";
+const PI_AGENT_CORE_VERSION = "1.11.0";
+const PI_CODING_AGENT_VERSION = "1.11.0";
 
 type JsonObject = Record<string, unknown>;
 
@@ -122,6 +122,7 @@ function requestHost(method: string, args: JsonObject): Promise<JsonObject> {
       pendingHostCalls.delete(callId);
       reject(new Error(`Aether host call timed out: ${method}`));
     }, 2 * 60 * 1000);
+    timeout.unref();
     pendingHostCalls.set(callId, { resolve, reject, timeout });
   });
 }
@@ -384,6 +385,13 @@ async function main(): Promise<void> {
       },
     );
   }
+  for (const [callId, pending] of pendingHostCalls) {
+    clearTimeout(pending.timeout);
+    pending.reject(new Error("pi-bridge input closed."));
+    pendingHostCalls.delete(callId);
+  }
+  subscriberRequestIds.clear();
+  activeOperationRequestIds.clear();
 }
 
 main().catch((error) => {

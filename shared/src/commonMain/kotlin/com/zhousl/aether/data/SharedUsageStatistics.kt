@@ -26,6 +26,27 @@ data class SharedSpeedSample(
     val timestampMillis: Long,
 )
 
+/**
+ * Pi excludes cache reads and writes from input. Only count requests that reported
+ * both input and reads, so estimates cannot dilute the rate or look like misses.
+ */
+class PromptCacheTotals {
+    private var promptTokens = 0.0
+    private var readTokens = 0.0
+
+    fun add(input: Long?, read: Long?, write: Long?) {
+        if (input == null || read == null) return
+        promptTokens += input.toDouble() + read + (write ?: 0L)
+        readTokens += read
+    }
+
+    val hitRate: Double?
+        get() = if (promptTokens > 0.0) readTokens / promptTokens else null
+}
+
+fun promptCacheHitRate(input: Long?, read: Long?, write: Long?): Double? =
+    PromptCacheTotals().apply { add(input, read, write) }.hitRate
+
 data class SharedUsageStatisticsReport(
     val totalTokens: Long = 0,
     val inputTokens: Long = 0,
@@ -44,11 +65,28 @@ data class SharedUsageStatisticsReport(
     val averageOutputTokensPerSecond: Double? = null,
     val averageFirstTokenLatencyMillis: Long? = null,
     val recentSpeedSamples: List<SharedSpeedSample> = emptyList(),
+    val cacheHitRate: Double? = promptCacheHitRate(inputTokens, cachedInputTokens, cacheWriteTokens),
 )
 
 suspend fun SharedChatHistoryStore.loadUsageStatistics(
     nowMillis: Long = platformCurrentTimeMillis(),
-): SharedUsageStatisticsReport = buildSharedUsageStatisticsReport(loadAll(), nowMillis)
+): SharedUsageStatisticsReport {
+    // Keep only fields used by aggregation so attachments from earlier sessions can be released.
+    val sessions = mapSessions { session ->
+        session.copy(messages = session.messages.map { message ->
+            PersistedChatMessage(
+                id = message.id,
+                text = "",
+                fromUser = message.fromUser,
+                usage = message.usage,
+                createdAtMillis = message.createdAtMillis,
+                completedAtMillis = message.completedAtMillis,
+                firstTokenLatencyMillis = message.firstTokenLatencyMillis,
+            )
+        })
+    }
+    return buildSharedUsageStatisticsReport(sessions, nowMillis)
+}
 
 fun buildSharedUsageStatisticsReport(
     sessions: List<PersistedChatSession>,
@@ -114,6 +152,14 @@ fun buildSharedUsageStatisticsReport(
     }.sortedBy(SharedSpeedSample::timestampMillis)
     val latencies = turns.mapNotNull { it.message.firstTokenLatencyMillis }
     val totalTokens = usages.sumOf { it.totalTokens }
+    val cache = PromptCacheTotals()
+    for (usage in usages) {
+        cache.add(
+            usage.inputTokens.takeIf { usage.inputTokensAvailable },
+            usage.cachedInputTokens.takeIf { usage.cachedInputTokensAvailable },
+            usage.cacheWriteTokens.takeIf { usage.cacheWriteTokensAvailable },
+        )
+    }
 
     return SharedUsageStatisticsReport(
         totalTokens = totalTokens,
@@ -122,6 +168,7 @@ fun buildSharedUsageStatisticsReport(
         reasoningTokens = usages.sumOf { it.reasoningTokens },
         cachedInputTokens = usages.sumOf { it.cachedInputTokens },
         cacheWriteTokens = usages.sumOf { it.cacheWriteTokens },
+        cacheHitRate = cache.hitRate,
         sessionCount = sessions.count { session ->
             session.messages.any { message -> message.usage != null }
         },

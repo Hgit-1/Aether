@@ -60,7 +60,7 @@ class WorkspaceFileBridge(
         displayName: String,
         mode: AgentWorkspaceMode = AgentWorkspaceMode.Shared,
         onProgress: (WorkspaceImportProgress) -> Unit = {},
-    ): Result<ImportedWorkspaceFile> = runCatching {
+    ): Result<ImportedWorkspaceFile> = runCatchingCancellable {
         val safeFileName = buildWorkspaceFileName(
             attachmentId = attachmentId,
             displayName = displayName,
@@ -111,7 +111,7 @@ class WorkspaceFileBridge(
         targetLabel: String,
         skipUnsafePath: Boolean = false,
         requireFile: Boolean = false,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = runCatchingCancellable {
         val command = buildString {
             appendCommonShellPreamble(this)
             appendSafePathUnderRoot(
@@ -162,7 +162,7 @@ class WorkspaceFileBridge(
         sessionIds: Collection<String>,
         sharedWorkspaceFilePaths: Collection<String> = emptyList(),
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val failures = mutableListOf<String>()
             val uniqueSessionIds = sessionIds
                 .map(String::trim)
@@ -238,7 +238,7 @@ class WorkspaceFileBridge(
         path: String,
         workingDirectory: String = TermuxContract.HomeDirectory,
         byteLimit: Int,
-    ): Result<WorkspaceFilePayload> = runCatching {
+    ): Result<WorkspaceFilePayload> = runCatchingCancellable {
         require(byteLimit > 0) { "byteLimit must be greater than 0." }
 
         val absolutePath = resolveTermuxPath(
@@ -263,7 +263,7 @@ class WorkspaceFileBridge(
         workingDirectory: String = TermuxContract.HomeDirectory,
         byteLimit: Int,
     ): Result<WorkspaceFilePayload> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             require(byteLimit > 0) { "byteLimit must be greater than 0." }
             val absolutePath = resolveTermuxPath(
                 path = path,
@@ -309,7 +309,7 @@ class WorkspaceFileBridge(
         path: String,
         destinationUri: Uri,
         byteLimit: Int = MaxWorkspaceDownloadBytes,
-    ): Boolean = runCatching {
+    ): Boolean = runCatchingCancellable {
         require(byteLimit > 0) { "byteLimit must be greater than 0." }
 
         val absolutePath = resolveTermuxPath(path = path)
@@ -364,7 +364,7 @@ class WorkspaceFileBridge(
     suspend fun writeWorkspaceBytes(
         absolutePath: String,
         bytes: ByteArray,
-    ): Result<Long> = runCatching {
+    ): Result<Long> = runCatchingCancellable {
         val pathBase64 = encodeBase64(absolutePath)
         executeUploadCommand(
             command = buildInitWorkspaceUploadCommand(pathBase64),
@@ -416,7 +416,7 @@ class WorkspaceFileBridge(
         absolutePath: String,
         onProgress: (WorkspaceImportProgress) -> Unit,
         onInlineBytes: (ByteArray) -> Unit,
-    ): Result<Long> = runCatching {
+    ): Result<Long> = runCatchingCancellable {
         val uploadServer = WorkspaceHttpUploadServer(
             context = context,
             sourceUri = sourceUri,
@@ -743,7 +743,7 @@ class WorkspaceFileBridge(
         byteLimit: Int,
         maxTotalBytes: Int,
         requiredRoot: String? = null,
-    ): Result<WorkspaceFilePayload> = runCatching {
+    ): Result<WorkspaceFilePayload> = runCatchingCancellable {
         require(offsetBytes >= 0L) { "offsetBytes must not be negative." }
         require(byteLimit > 0) { "byteLimit must be greater than 0." }
         require(maxTotalBytes > 0) { "maxTotalBytes must be greater than 0." }

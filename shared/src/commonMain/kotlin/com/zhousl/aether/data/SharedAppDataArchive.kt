@@ -10,6 +10,8 @@ import com.zhousl.aether.data.pi.SharedMcpServerConfig
 import com.zhousl.aether.runtime.MultiplatformLocalRuntime
 import com.zhousl.aether.runtime.SharedPiBridgeClient
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -82,7 +84,7 @@ class SharedAppDataManager(
         return try {
             applyArchive(imported)
         } catch (error: Throwable) {
-            runCatching { applyArchive(previous) }
+            withContext(NonCancellable) { runCatching { applyArchive(previous) } }
             throw error
         }
     }
@@ -94,7 +96,7 @@ class SharedAppDataManager(
         )
         val sessions = historyStore.loadAll().map { it.copy(activeSkills = emptyList()) }
         val piSessions = sessions.mapNotNull { session ->
-            runCatching {
+            runCatchingCancellable {
                 val exported = bridgeClient.exportSessionJsonl(session.id)
                 val path = exported["exported_path"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val jsonl = path.takeIf(String::isNotBlank)
@@ -358,6 +360,7 @@ private fun AppSettings.toAndroidAppSettingsJson(): JsonObject = buildJsonObject
     put("agentModeAuthorizationMethod", agentModeAuthorizationMethod.storageValue)
     put("language", language.storageValue)
     put("themeMode", themeMode.storageValue)
+    put("showChatSessionStats", showChatSessionStats)
     put("defaultChatModelKey", defaultChatModelKey)
     put("defaultTitleModelKey", defaultTitleModelKey)
     put("defaultSummarizingModelKey", defaultSummarizingModelKey)
@@ -466,6 +469,10 @@ private fun parseAndroidAppSettings(value: JsonObject): AppSettings {
         ),
         language = AppLanguage.fromStorage(value.stringValue("language"), defaults.language),
         themeMode = AppThemeMode.fromStorage(value.stringValue("themeMode")),
+        showChatSessionStats = value.booleanValueOrDefault(
+            "showChatSessionStats",
+            defaults.showChatSessionStats,
+        ),
         defaultChatModelKey = value.stringValueOrDefault(
             "defaultChatModelKey",
             defaults.defaultChatModelKey,
