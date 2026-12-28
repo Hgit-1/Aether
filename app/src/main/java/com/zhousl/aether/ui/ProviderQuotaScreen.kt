@@ -16,7 +16,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Card
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import com.zhousl.aether.ui.theme.AetherOnSurface
+import com.zhousl.aether.ui.theme.AetherOnSurfaceVariant
+import com.zhousl.aether.ui.theme.AetherSurface
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,17 +114,26 @@ internal fun ProviderQuotaContent(configs: List<LlmProviderConfig>, currentConfi
         Text(stringResource(R.string.provider_quota_no_accounts))
         return
     }
-    var isSelecting by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column {
-            Text(stringResource(R.string.provider_quota_account_hint), style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { isSelecting = true }) {
-                Text(
-                    selected.name.ifBlank { selected.piProviderId } +
-                        if (selected.id == currentConfigId) " · " + stringResource(R.string.provider_quota_current) else "",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    var isSelecting by remember(enabled.size) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box {
+            SettingsCardGroup {
+                Row(
+                    Modifier.fillMaxWidth().then(if (enabled.size > 1) Modifier.clickable(role = Role.Button) {
+                        isSelecting = true
+                    } else Modifier).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(if (selected.id == currentConfigId) R.string.provider_quota_current
+                            else R.string.provider_quota_account_hint), color = AetherOnSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium)
+                        Text(selected.name.ifBlank { selected.piProviderId }, color = AetherOnSurface,
+                            style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (enabled.size > 1) Icon(Icons.Rounded.KeyboardArrowDown,
+                        stringResource(R.string.quota_switch_account), tint = AetherOnSurface)
+                }
             }
             DropdownMenu(expanded = isSelecting, onDismissRequest = { isSelecting = false }) {
                 enabled.forEachIndexed { index, config ->
@@ -129,13 +148,36 @@ internal fun ProviderQuotaContent(configs: List<LlmProviderConfig>, currentConfi
                 val cache = rememberOpenCodeQuotaCache()
                 val snapshot = rememberStoredOpenCodeQuota(selected, cache)
                 OpenCodeQuotaCard(selected, snapshot)
-            } else Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.provider_quota_subscription), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.provider_quota_unsupported))
-                }
+            } else {
+                SubscriptionSource(selected.piProviderId == "openai-codex")
             }
+        }
+        androidx.compose.runtime.key(selected.id) {
             ManualProviderBalance(context, selected.id)
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionSource(codex: Boolean) {
+    val uriHandler = LocalUriHandler.current
+    var failed by remember { mutableStateOf(false) }
+    SettingsCardGroup {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.provider_quota_subscription), color = AetherOnSurface,
+                style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(if (codex) R.string.quota_codex_help else R.string.provider_quota_unsupported),
+                color = AetherOnSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (codex) {
+                Button(onClick = {
+                    // Never attach the provider credential or the conversation to a browser link.
+                    failed = runCatching { uriHandler.openUri("https://chatgpt.com/codex/settings/usage") }.isFailure
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AetherOnSurface, contentColor = AetherSurface)) {
+                    Text(stringResource(R.string.quota_codex_open))
+                }
+                if (failed) Text(stringResource(R.string.quota_browser_error), color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -187,7 +229,7 @@ internal fun OpenCodeQuotaCard(
         CompactOpenCodeQuota(displayed, now, busy, errorLabel, refresh, onClose)
         return
     }
-    Card(Modifier.fillMaxWidth()) {
+    SettingsCardGroup {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("OpenCode Go", style = MaterialTheme.typography.titleMedium)
@@ -329,32 +371,62 @@ private fun ManualProviderBalance(context: Context, accountId: String) {
         runCatching { java.util.Currency.getInstance(code) }.isSuccess
     }
     val amount = raw.trim().replace(',', '.').asManualBalance()
-    Card(Modifier.fillMaxWidth()) {
+    var editing by rememberSaveable(accountId) { mutableStateOf(false) }
+    var confirmClear by remember(accountId) { mutableStateOf(false) }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text(stringResource(R.string.quota_confirm_clear, "$savedCurrency $saved")) },
+        confirmButton = { TextButton(onClick = {
+            prefs.edit().remove("$accountId:balance").apply()
+            saved = ""; raw = ""; editing = false; confirmClear = false
+        }) { Text(stringResource(R.string.provider_quota_clear), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(stringResource(android.R.string.cancel)) } },
+    )
+    SettingsCardGroup {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.provider_quota_manual_title), style = MaterialTheme.typography.titleMedium)
-            Text(if (saved.isEmpty()) stringResource(R.string.provider_quota_unknown) else "$savedCurrency $saved")
-            Text(stringResource(R.string.provider_quota_manual_hint), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.provider_quota_manual_title), color = AetherOnSurface,
+                style = MaterialTheme.typography.titleMedium)
+            if (saved.isNotEmpty()) Text("$savedCurrency $saved", color = AetherOnSurface,
+                style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.provider_quota_manual_hint), color = AetherOnSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+            if (!editing) {
+                TextButton(onClick = { raw = saved; currency = savedCurrency; editing = true }) {
+                    Text(stringResource(if (saved.isEmpty()) R.string.quota_add_note else R.string.quota_edit_note),
+                        color = AetherOnSurface)
+                }
+                return@Column
+            }
             OutlinedTextField(
-                value = raw, onValueChange = { raw = it.take(23) }, modifier = Modifier.fillMaxWidth(),
+                value = raw, onValueChange = { raw = it }, modifier = Modifier.fillMaxWidth(),
+                isError = raw.isNotEmpty() && amount == null,
                 label = { Text(stringResource(R.string.provider_quota_amount)) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
             OutlinedTextField(
-                value = currency, onValueChange = { currency = it.take(3) }, modifier = Modifier.fillMaxWidth(),
+                value = currency, onValueChange = { currency = it }, modifier = Modifier.fillMaxWidth(),
+                isError = validCurrency == null,
                 label = { Text(stringResource(R.string.provider_quota_currency)) }, singleLine = true,
             )
-            Row {
-                TextButton(enabled = amount != null && validCurrency != null, onClick = {
+            if (raw.isNotEmpty() && amount == null || validCurrency == null) {
+                Text(stringResource(R.string.quota_invalid_note), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            Button(modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = AetherOnSurface, contentColor = AetherSurface),
+                enabled = amount != null && validCurrency != null, onClick = {
                     if (amount != null && validCurrency != null) {
                         saved = amount.toPlainString()
                         savedCurrency = validCurrency
                         prefs.edit().putString("$accountId:balance", saved).putString("$accountId:currency", savedCurrency).apply()
                     }
+                    editing = false
                 }) { Text(stringResource(R.string.provider_quota_save)) }
-                TextButton(enabled = saved.isNotEmpty(), onClick = {
-                    saved = ""; raw = ""
-                    prefs.edit().remove("$accountId:balance").apply()
-                }) { Text(stringResource(R.string.provider_quota_clear)) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { editing = false }) { Text(stringResource(android.R.string.cancel), color = AetherOnSurface) }
+                if (saved.isNotEmpty()) TextButton(onClick = { confirmClear = true }) {
+                    Text(stringResource(R.string.provider_quota_clear), color = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }

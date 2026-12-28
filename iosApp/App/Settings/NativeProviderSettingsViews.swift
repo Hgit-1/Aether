@@ -309,6 +309,13 @@ private struct NativeProviderEditor: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 if !providerIDError.isEmpty { Text(providerIDError).font(.caption).foregroundStyle(.red) }
             }
+            if draft.piProviderId == "openai-codex", let usage = URL(string: "https://chatgpt.com/codex/settings/usage") {
+                Section {
+                    Link(model.text("View Codex usage", "查看 Codex 用量", "مشاهده مصرف Codex", "Расход Codex"), destination: usage)
+                } footer: {
+                    Text(model.text("Check the signed-in ChatGPT account in your browser.", "请确认浏览器登录的是对应的 ChatGPT 账号。", "حساب ChatGPT مرورگر را بررسی کنید.", "Проверьте аккаунт ChatGPT в браузере."))
+                }
+            }
             Section(model.text("Authentication", "认证")) {
                 Picker(model.text("Method", "方式"), selection: $draft.authMethod) {
                     ForEach(authMethods, id: \.self) { method in Text(authLabel(method)).tag(method) }

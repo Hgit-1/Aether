@@ -5,7 +5,15 @@
  <string name="provider_quota_current">Current chat</string>
  <string name="provider_quota_no_accounts">No enabled provider accounts.</string>
  <string name="provider_quota_subscription">Subscription limits</string>
- <string name="provider_quota_unsupported">This account has no supported official quota connection. An unknown limit is not an empty balance.</string>
+ <string name="provider_quota_unsupported">In-app usage is unavailable for this provider. Check your provider dashboard for remaining limits.</string>
+ <string name="quota_switch_account">Switch account to view</string>
+ <string name="quota_codex_help">See remaining limits and reset times in ChatGPT. Check that your browser is signed in to the right account.</string>
+ <string name="quota_codex_open">View Codex usage ↗</string>
+ <string name="quota_browser_error">Cannot open a browser. Visit chatgpt.com/codex/settings/usage</string>
+ <string name="quota_add_note">＋ Add balance note</string>
+ <string name="quota_edit_note">Edit note</string>
+ <string name="quota_confirm_clear">Clear the local note for %1$s?</string>
+ <string name="quota_invalid_note">Enter a nonnegative amount (up to 14 whole and 8 decimal digits) and a valid three-letter currency code.</string>
  <string name="provider_quota_refresh">Refresh</string>
  <string name="provider_quota_loading">Checking…</string>
  <string name="provider_quota_5h">5h</string>
@@ -18,8 +26,8 @@
  <string name="provider_quota_error_auth">OpenCode Go did not accept this API key.</string>
  <string name="provider_quota_error_plan">OpenCode Go did not grant quota access for this account.</string>
  <string name="provider_quota_error_generic">Could not check OpenCode Go quota. Earlier values, if shown, are not refreshed.</string>
- <string name="provider_quota_manual_title">Manual remaining balance</string>
- <string name="provider_quota_manual_hint">Saved on this device per account. Not read from the provider or deducted automatically.</string>
+ <string name="provider_quota_manual_title">Balance note</string>
+ <string name="provider_quota_manual_hint">Local only. Not a subscription limit and not deducted automatically.</string>
  <string name="provider_quota_amount">Amount remaining</string>
  <string name="provider_quota_currency">Currency code (e.g. USD)</string>
  <string name="provider_quota_save">Save</string>

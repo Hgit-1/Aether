@@ -5,7 +5,15 @@
  <string name="provider_quota_current">当前聊天</string>
  <string name="provider_quota_no_accounts">没有启用的服务商账号。</string>
  <string name="provider_quota_subscription">订阅额度</string>
- <string name="provider_quota_unsupported">此账号没有已支持的官方额度接口。未知不等于额度耗尽。</string>
+ <string name="provider_quota_unsupported">此服务商暂不支持在应用内查询。请前往服务商控制台查看剩余额度。</string>
+ <string name="quota_switch_account">切换查看的账号</string>
+ <string name="quota_codex_help">在 ChatGPT 查看剩余额度和重置时间。请确认浏览器登录的是对应账号。</string>
+ <string name="quota_codex_open">查看 Codex 用量 ↗</string>
+ <string name="quota_browser_error">无法打开浏览器，请访问 chatgpt.com/codex/settings/usage</string>
+ <string name="quota_add_note">＋ 记录余额</string>
+ <string name="quota_edit_note">编辑记录</string>
+ <string name="quota_confirm_clear">清除本机的 %1$s 记录？</string>
+ <string name="quota_invalid_note">请输入非负金额（最多 14 位整数、8 位小数）和有效的三位货币代码。</string>
  <string name="provider_quota_refresh">刷新</string>
  <string name="provider_quota_loading">查询中…</string>
  <string name="provider_quota_5h">5h</string>
@@ -18,8 +26,8 @@
  <string name="provider_quota_error_auth">OpenCode Go 未接受此 API 密钥。</string>
  <string name="provider_quota_error_plan">此账号未获 OpenCode Go 额度查询权限。</string>
  <string name="provider_quota_error_generic">未能查询 OpenCode Go 额度。若显示上次查询结果，该结果尚未刷新。</string>
- <string name="provider_quota_manual_title">手动记录剩余余额</string>
- <string name="provider_quota_manual_hint">按账号保存在本机。不会读取服务商余额，也不会自动扣减。</string>
+ <string name="provider_quota_manual_title">余额备忘</string>
+ <string name="provider_quota_manual_hint">仅保存在本机，不会自动扣减，也不代表订阅额度。</string>
  <string name="provider_quota_amount">剩余金额</string>
  <string name="provider_quota_currency">货币代码（如 CNY）</string>
  <string name="provider_quota_save">保存</string>
