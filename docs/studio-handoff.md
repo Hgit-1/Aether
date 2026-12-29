@@ -11,10 +11,12 @@
 - 已实现冷启动备份：无活跃会话时按完整 ID、实际时间查找 Pi 文件，只导出当前分支。完整备份遇桥接异常不再静默丢历史，单会话导出保留离线降级。JSONL 导入前逐行检查，临时文件写完落盘再改名。
 - `pi-bridge` 的 `npm run check`、`npm run build` 及 9 个相关集成测试通过。复测使用隔离临时 HOME 和 USERPROFILE，在 `pi-bridge` 执行 `node --test --test-name-pattern='cold backups|imports validated Pi JSONL|bridge restart accepts|retry and edit fork|service tier|Responses recovery|cache mode|reconnects a failed provider' tests/bridge.test.mjs`。Android 和 iOS 未编译，需 SDK 环境。当前磁盘空间紧张。
 
+- 已复现并修复时间回拨误选旧版本、单条损坏回执掩盖其他中断。新导入通过 `.aether-current` 原子切换版本；无索引的旧记录仍按时间查找。损坏回执隔离为 `.corrupt`，桥接事件 `operation_journal_warning` 仅提供计数。`npm run check`、`npm run build` 和 7 项隔离测试通过（`cold backups|old recovery commands|imports validated Pi JSONL|bridge restart accepts|retry and edit fork|Responses recovery|pins Android project`）。尚未完成双端安装。
+
 ## 待办（每轮选一项，按证据调整）
 
 1. Android 跨存储恢复还不是原子操作。检查技能目录、扩展、Pi 记录、设置、Room 的失败回滚及并发开聊；用故障注入覆盖部分写入，注意空间不足。iOS 有回滚但需验证回滚失败时的状态。
-2. 在隔离环境验证大批量备份性能与中断后的临时文件清理。对无有效工具结果的中断不要自动再执行操作；勿用真实聊天作夹具。
+2. 检查显式传入的旧 `session_file` 与当前索引不一致时的恢复流程。设计旧版本和隔离回执的保留策略；不要直接删用户历史。双端可将 `operation_journal_warning` 接入诊断页面。在隔离环境验证大批量备份性能与中断后的临时文件清理。对无有效工具结果的中断不要自动再执行操作；勿用真实聊天作夹具。
 3. 检查 Android 和 iOS 聊天滚动、输入状态、工作区可访问性。优先有复现步骤和自动化验证的改动。
 
 ## 验收

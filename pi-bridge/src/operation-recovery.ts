@@ -11,6 +11,7 @@ interface Operation {
   state: RecoveryState;
 }
 
+interface JournalWarning { damaged: number; unreadable: number }
 const inFlight = new Set<string>();
 const keepReceipts = 100;
 const idPattern = /^[a-f0-9-]{36}$/;
@@ -68,29 +69,47 @@ export class OperationRecovery {
     }
   }
 
-  private async records(): Promise<Operation[]> {
+  private async readReceipt(file: string, warning?: JournalWarning): Promise<Operation | null> {
+    const source = path.join(this.directory, file);
+    let contents: string;
+    try {
+      contents = await fs.readFile(source, "utf8");
+    } catch (error) {
+      // Pruning may remove a terminal receipt between readdir and readFile.
+      if (warning && (error as NodeJS.ErrnoException).code !== "ENOENT") warning.unreadable++;
+      return null;
+    }
+    try {
+      const { id, tool, startedAt, state } = JSON.parse(contents) as Operation;
+      if (id === file.slice(0, -5) && typeof tool === "string" && Number.isFinite(startedAt) &&
+          ["pending", "received", "interrupted", "reviewed", "repeatAllowed"].includes(state)) {
+        return { id, tool, startedAt, state };
+      }
+    } catch { /* Invalid JSON: preserve the original for diagnostics, never emit its contents. */ }
+    // Only quarantine during a foreground scan so background pruning cannot hide warnings.
+    if (warning) {
+      warning.damaged++;
+      try { await fs.rename(source, `${source}.${randomUUID()}.corrupt`); }
+      catch { warning.unreadable++; }
+    }
+    return null;
+  }
+
+  private async records(warning?: JournalWarning): Promise<Operation[]> {
     let files: string[];
     try { files = await fs.readdir(this.directory); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
-    const rows = await Promise.all(files.filter(file => file.endsWith(".json") && idPattern.test(file.slice(0, -5))).map(async file => {
-      let contents: string;
-      try { contents = await fs.readFile(path.join(this.directory, file), "utf8"); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; // concurrent receipt pruning
-        throw error;
-      }
-      const saved = JSON.parse(contents) as Operation;
-      const { id, tool, startedAt, state } = saved;
-      const operation = { id, tool, startedAt, state };
-      if (operation.id !== file.slice(0, -5) || !["pending", "received", "interrupted", "reviewed", "repeatAllowed"].includes(operation.state)) {
-        throw new Error("Aether recovery journal is invalid; execution blocked.");
-      }
-      return operation;
-    }));
-    return rows.filter((row): row is Operation => row !== null);
+    const candidates = files.filter(file => file.endsWith(".json") && idPattern.test(file.slice(0, -5)));
+    const rows: Operation[] = [];
+    for (let start = 0; start < candidates.length; start += 16) {
+      const batch = candidates.slice(start, start + 16);
+      const results = await Promise.all(batch.map(file => this.readReceipt(file, warning)));
+      for (const row of results) if (row) rows.push(row);
+    }
+    return rows;
   }
 
   private async prune(): Promise<void> {
@@ -98,15 +117,21 @@ export class OperationRecovery {
     await Promise.all(terminal.slice(keepReceipts).map(row => fs.rm(this.file(row.id), { force: true })));
   }
 
-  async noticeInterrupted(): Promise<number> {
+  async noticeInterrupted(onWarning?: (warning: JournalWarning) => void): Promise<number> {
     // The journal is advisory between turns. An interrupted receipt must never
     // prevent the next explicitly submitted instruction from reaching the model.
-    const rows = await this.records().catch(() => []);
+    const warning = { damaged: 0, unreadable: 0 };
+    const rows = await this.records(warning).catch(() => {
+      warning.unreadable++;
+      return [];
+    });
     const missing = rows.filter(row => row.state === "pending" && !inFlight.has(row.id));
     if (missing.length > 0) {
-      await Promise.allSettled(missing.map(row => this.persist({ ...row, state: "interrupted" })));
+      const saved = await Promise.allSettled(missing.map(row => this.persist({ ...row, state: "interrupted" })));
+      warning.unreadable += saved.filter(result => result.status === "rejected").length;
       void this.prune().catch(() => {});
     }
+    if (warning.damaged || warning.unreadable) onWarning?.(warning);
     return missing.length;
   }
 }

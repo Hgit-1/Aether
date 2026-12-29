@@ -1815,8 +1815,17 @@ test("cold backups find restored history rather than stale or similarly named se
     ...turnPayload("example", [userMessage("old history")]), ...session, workspace_directory: home,
   });
   const original = await readFile(run.session_file, "utf8");
+  // The existing device clock was ahead when this same conversation was saved.
+  const future = join(home, "2099-01-01T00-00-00-000Z_example.jsonl");
+  await writeFile(future, original);
   const restored = original.replace("old history", "restored history");
-  await client.request("restore", "import_session_jsonl", { ...session, jsonl: restored });
+  const first = await client.request("restore", "import_session_jsonl", { ...session, jsonl: restored });
+  const second = await client.request("restore-again", "import_session_jsonl", {
+    ...session, jsonl: restored.replace("restored history", "newest restored history"),
+  });
+  assert.notEqual(first.session_file, second.session_file);
+  assert.equal(await readFile(first.session_file, "utf8"), restored);
+  assert.equal(await readFile(future, "utf8"), original);
   await client.close();
   // The suffix of a different conversation ID must never match this one.
   await writeFile(join(home, "2099-01-01T00-00-00-000Z_other_example.jsonl"), original);
@@ -1825,7 +1834,7 @@ test("cold backups find restored history rather than stale or similarly named se
   const cold = await restarted.request("cold", "export_session_jsonl", { ...session, output_path: output });
   assert.equal(cold.exported_path, output);
   assert.equal(cold.temporary, false);
-  assert.match(await readFile(output, "utf8"), /restored history/);
+  assert.match(await readFile(output, "utf8"), /newest restored history/);
   assert.equal(await readFile(run.session_file, "utf8"), original);
   const missing = await restarted.request("missing", "export_session_jsonl", { ...session, session_id: "missing" });
   assert.equal(missing.has_transcript, false);
@@ -1838,8 +1847,19 @@ test("cold backups find restored history rather than stale or similarly named se
   const continued = await restarted.request("resume", "run_turn", {
     ...turnPayload("example", [userMessage("more")]), ...session, workspace_directory: home,
   });
-  assert.match(await readFile(continued.session_file, "utf8"), /restored history/);
+  assert.equal(continued.session_file, second.session_file);
+  assert.match(await readFile(continued.session_file, "utf8"), /newest restored history/);
   assert.doesNotMatch(await readFile(continued.session_file, "utf8"), /old history/);
+  const deleted = await restarted.request("delete-current", "close_session", { ...session, delete_file: true });
+  assert.equal(deleted.deleted, true);
+  const absent = await restarted.request("after-delete", "export_session_jsonl", session);
+  assert.equal(absent.has_transcript, false);
+  const fresh = await restarted.request("reuse-id", "run_turn", {
+    ...turnPayload("example", [userMessage("fresh conversation")]), ...session, workspace_directory: home,
+  });
+  const transcript = await readFile(fresh.session_file, "utf8");
+  assert.match(transcript, /fresh conversation/);
+  assert.doesNotMatch(transcript, /old history|restored history/);
 });
 
 test("uses Pi Coding Agent native tool schemas and platform runtime sets", async (t) => {
@@ -3542,9 +3562,21 @@ test("old recovery commands stay local but neither verify nor authorize actions"
   assert.equal(oldCommand.local_recovery, true);
   assert.match(oldCommand.assistant_text, /no longer needs confirmation/);
   assert.equal(await readFile(file, "utf8"), "different");
+  const broken = join(journalDir, "12345678-1234-1234-1234-123456789abc.json");
+  const invalid = join(journalDir, "12345678-1234-1234-1234-123456789abd.json");
+  await writeFile(broken, '{"tool":"private fixture"');
+  await writeFile(invalid, JSON.stringify({ ...journal, state: "invalid" }));
   const resume = await client.request("fresh", "run_turn", turn("keep going"));
   assert.equal(resume.assistant_text, "assistant finished");
   assert.equal(resume.interrupted_operation_count, 1);
+  const warning = client.events.find(frame => frame.id === "fresh" && frame.event === "operation_journal_warning");
+  assert.deepEqual(warning?.payload, { damaged: 2, unreadable: 0 });
+  assert.doesNotMatch(JSON.stringify(client.events), /private fixture/);
+  const files = await readdir(journalDir);
+  assert.equal(files.filter(file => file.endsWith(".corrupt")).length, 2);
+  const next = await client.request("again", "run_turn", turn("continue once more"));
+  assert.equal(next.interrupted_operation_count, undefined);
+  assert.ok(!client.events.some(frame => frame.id === "again" && frame.event === "operation_journal_warning"));
   const updated = JSON.parse(await readFile(entry, "utf8"));
   assert.equal(updated.state, "interrupted");
   assert.equal(updated.verification, undefined);

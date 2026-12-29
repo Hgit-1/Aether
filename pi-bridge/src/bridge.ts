@@ -94,7 +94,7 @@ import {
 import { reserveProtocolStdout, writeProtocolFrame } from "./protocol-output.js";
 import { OperationRecovery } from "./operation-recovery.js";
 import { repairResponsesInput } from "./responses-recovery.js";
-import { latestSessionFile, persistImportedTranscript, validateTranscript } from "./session-files.js";
+import { deleteSessionFile, latestSessionFile, persistImportedTranscript, validateTranscript } from "./session-files.js";
 import { randomUUID } from "node:crypto";
 import { shutdownExtensionDependencyInstalls } from "./extension-dependencies.js";
 import { errorMessageWithCause, fetchAttemptContext, type FetchAttemptTracker } from "./network.js";
@@ -1916,10 +1916,13 @@ async function createSessionManager(
       existed: true,
     };
   }
-  return {
-    manager: SessionManager.create(cwd, sessionDirectory, { id: sessionId }),
-    existed: false,
-  };
+  const manager = SessionManager.create(cwd, sessionDirectory, { id: sessionId });
+  if (existing === null) {
+    // A new conversation reusing a deleted ID must never inherit an older generation.
+    const file = await persistImportedTranscript(sessionDirectory, sessionId, JSON.stringify(manager.getHeader()));
+    return { manager: SessionManager.open(file, sessionDirectory, cwd), existed: false };
+  }
+  return { manager, existed: false };
 }
 
 function extensionUiContext(): ExtensionUIContext {
@@ -2681,13 +2684,21 @@ function legacyRecoveryResponse(): JsonObject {
   };
 }
 
+async function reportRecovery(id: string, state: AgentSessionState): Promise<number> {
+  const interrupted = await state.operationRecovery.noticeInterrupted(({ damaged, unreadable }) => {
+    writeEvent(id, "operation_journal_warning", { damaged, unreadable });
+    bridgeDiagnostic("operation_journal_warning", { damaged, unreadable });
+  });
+  if (interrupted > 0) writeEvent(id, "operation_interrupted", { count: interrupted });
+  return interrupted;
+}
+
 async function runNativeAgentTurn(id: string, payload: JsonObject): Promise<JsonObject> {
   const messages = normalizeMessages(payload.messages);
   const prompt = promptFromLastUserMessage(messages);
   if (wasLegacyRecoveryCommand(prompt.text)) return legacyRecoveryResponse();
   const { state, reused } = await prepareNativeAgentSession(payload, prompt.history);
-  const interrupted = await state.operationRecovery.noticeInterrupted();
-  if (interrupted > 0) writeEvent(id, "operation_interrupted", { count: interrupted });
+  const interrupted = await reportRecovery(id, state);
   // Navigation must happen AFTER preparation: a model/tool/skill change can
   // recreate AgentSession and reopen the JSONL's last appended (old) leaf.
   // Keeping the fork in run_turn also survives bridge restarts between turns.
@@ -2766,8 +2777,7 @@ async function followUpNativeAgentSession(id: string, payload: JsonObject): Prom
   }
   // An injected message delivered to an idle session continues the turn that was
   // already reported, so its usage keeps accumulating instead of restarting.
-  const interrupted = await state.operationRecovery.noticeInterrupted();
-  if (interrupted > 0) writeEvent(id, "operation_interrupted", { count: interrupted });
+  const interrupted = await reportRecovery(id, state);
   return {
     ...assistantPayload(await runNativeAgentPrompt(id, state, prompt.text, prompt.images, false)),
     ...(interrupted > 0 ? { interrupted_operation_count: interrupted } : {}),
@@ -2980,14 +2990,7 @@ async function closeAgentSessionRequest(payload: JsonObject): Promise<JsonObject
   const closed = await closeNativeAgentSession(sessionId);
   let deleted = false;
   if (asBoolean(payload.delete_file, false) && sessionFile) {
-    const expectedSuffix = `_${sessionId}.jsonl`;
-    if (!path.basename(sessionFile).endsWith(expectedSuffix)) {
-      throw new Error("Refusing to delete a Pi session file that does not match the session id.");
-    }
-    deleted = await fs.unlink(sessionFile).then(() => true).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return false;
-      throw error;
-    });
+    deleted = await deleteSessionFile(sessionFile, sessionId);
   }
   return { closed, deleted, session_file: sessionFile };
 }
