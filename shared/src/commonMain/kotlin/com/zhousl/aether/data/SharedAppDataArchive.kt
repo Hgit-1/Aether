@@ -11,6 +11,7 @@ import com.zhousl.aether.runtime.MultiplatformLocalRuntime
 import com.zhousl.aether.runtime.SharedPiBridgeClient
 import kotlinx.serialization.Serializable
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -76,16 +77,23 @@ class SharedAppDataManager(
         bridge = bridgeClient,
         stateStore = extensionStateStore,
     )
+    private val restoreMutex = Mutex()
+
     suspend fun exportJson(): String = encodeSharedAppDataArchive(readArchive())
 
     suspend fun restoreJson(value: String): SharedAppDataRestoreResult {
-        val imported = decodeSharedAppDataArchive(value)
-        val previous = readArchive()
-        return try {
-            applyArchive(imported)
-        } catch (error: Throwable) {
-            withContext(NonCancellable) { runCatching { applyArchive(previous) } }
-            throw error
+        check(restoreMutex.tryLock()) { "A restore is already running." }
+        try {
+            val imported = decodeFullAppBackup(value)
+            val previous = readArchive()
+            return try {
+                applyArchive(imported)
+            } catch (error: Throwable) {
+                withContext(NonCancellable) { runCatching { applyArchive(previous) } }
+                throw error
+            }
+        } finally {
+            restoreMutex.unlock()
         }
     }
 
@@ -96,14 +104,13 @@ class SharedAppDataManager(
         )
         val sessions = historyStore.loadAll().map { it.copy(activeSkills = emptyList()) }
         val piSessions = sessions.mapNotNull { session ->
-            runCatchingCancellable {
-                val exported = bridgeClient.exportSessionJsonl(session.id)
-                val path = exported["exported_path"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val jsonl = path.takeIf(String::isNotBlank)
-                    ?.let { runtime.fileSystem.read(it).decodeToString() }
-                    .orEmpty()
-                SharedPiSessionArchive(sessionId = session.id, jsonl = jsonl)
-            }.getOrNull()?.takeIf { it.jsonl.isNotBlank() }
+            val exported = runCatchingCancellable { bridgeClient.exportSessionJsonl(session.id) }
+                .getOrNull() ?: return@mapNotNull null
+            val path = exported["exported_path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (path.isBlank()) return@mapNotNull null
+            val jsonl = runtime.fileSystem.read(path).decodeToString()
+            check(jsonl.isNotBlank()) { "Empty session transcript." }
+            SharedPiSessionArchive(sessionId = session.id, jsonl = jsonl)
         }
         return SharedAppDataArchive(
             exportedAtMillis = platformCurrentTimeMillis(),
@@ -226,23 +233,37 @@ fun encodeSharedAppDataArchive(archive: SharedAppDataArchive): String {
     return SharedAppDataJson.encodeToString(JsonObject.serializer(), root)
 }
 
-fun decodeSharedAppDataArchive(value: String): SharedAppDataArchive {
+fun decodeSharedAppDataArchive(value: String): SharedAppDataArchive = decodeArchive(value, restoring = false)
+
+internal class InvalidAppBackupException : IllegalArgumentException("Invalid or unsupported app backup.")
+
+fun decodeFullAppBackup(value: String): SharedAppDataArchive = try {
+    decodeArchive(value, restoring = true)
+} catch (_: Exception) {
+    // Serialization errors may include fragments of credentials from the selected file.
+    throw InvalidAppBackupException()
+}
+
+private fun decodeArchive(value: String, restoring: Boolean): SharedAppDataArchive {
     require(value.isNotBlank()) { "App data backup is empty." }
     val root = runCatching { Json.parseToJsonElement(value).jsonObject }
         .getOrElse { throw IllegalArgumentException("App data backup is not valid JSON.", it) }
+    if (restoring) requireFullAppBackup(root)
     val settingsObject = root["settings"] as? JsonObject ?: JsonObject(emptyMap())
     val settings = parseAndroidAppSettings(settingsObject)
     val providers = root["providerConfigs"] as? JsonArray ?: JsonArray(emptyList())
     val sessionsJson = root["sessions"] as? JsonArray ?: JsonArray(emptyList())
-    val sessions = if (sessionsJson.usesAndroidChatSchema()) {
-        decodeAndroidChatSessions(sessionsJson)
+    val sessions = if (restoring || sessionsJson.usesAndroidChatSchema()) {
+        decodeAndroidChatSessions(sessionsJson, recoverCorruption = !restoring)
     } else {
         runCatching {
             SharedAppDataJson.decodeFromString<List<PersistedChatSession>>(sessionsJson.toString())
         }.getOrDefault(emptyList())
     }
     val skillBundlesJson = root["skillBundles"] as? JsonArray ?: JsonArray(emptyList())
-    val skillBundles = skillBundlesJson.mapNotNull { element ->
+    val skillBundles = if (restoring) {
+        SharedAppDataJson.decodeFromString<List<SharedSkillBundle>>(skillBundlesJson.toString())
+    } else skillBundlesJson.mapNotNull { element ->
         runCatching {
             SharedAppDataJson.decodeFromString<SharedSkillBundle>(element.toString())
         }.getOrNull()?.takeIf { bundle ->

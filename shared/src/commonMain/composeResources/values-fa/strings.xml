@@ -321,6 +321,10 @@
     <string name="settings_app_data">داده های برنامه</string>
     <string name="settings_app_data_description">مجموعه کامل داده های Aether محلی را به عنوان JSON وارد یا صادر کنید.</string>
     <string name="settings_import_app_data">داده های برنامه را وارد کنید</string>
+    <string name="restore_replace_warning">گفتگوها، تنظیمات، مهارت‌ها و افزونه‌های محلی جایگزین می‌شوند. ابتدا از داده‌های فعلی خروجی بگیرید و فقط یک نسخهٔ پشتیبان کامل و مطمئن را انتخاب کنید.</string>
+    <string name="restore_choose_backup">انتخاب نسخهٔ پشتیبان</string>
+    <string name="restore_busy">تا پایان کارهای در حال اجرا یا بازیابی دیگر صبر کنید.</string>
+    <string name="restore_invalid_backup">یک نسخهٔ پشتیبان کامل و پشتیبانی‌شده از برنامه انتخاب کنید. بازیابی یک گفتگو در اینجا ممکن نیست.</string>
     <string name="settings_export_app_data">صادرات داده های برنامه</string>
     <string name="settings_export_app_data_warning_title">داده های حساس برنامه صادر شود؟</string>
     <string name="settings_export_app_data_warning_message">این نسخه پشتیبان کامل شامل اعتبار ارائه دهنده، هدرهای سفارشی، متغیرهای محیطی و سایر تنظیمات خصوصی است. آن را ایمن ذخیره کنید و آن را به اشتراک نگذارید.</string>

@@ -323,6 +323,10 @@
     <string name="settings_app_data">App Data</string>
     <string name="settings_app_data_description">Import or export the complete local Aether data set as JSON.</string>
     <string name="settings_import_app_data">Import app data</string>
+    <string name="restore_replace_warning">This replaces local conversations, settings, skills and extensions. Export a copy first. Only choose a full backup you trust.</string>
+    <string name="restore_choose_backup">Choose backup</string>
+    <string name="restore_busy">Wait for running tasks or another restore to finish first.</string>
+    <string name="restore_invalid_backup">Choose a complete, supported app backup. A single conversation cannot be restored here.</string>
     <string name="settings_export_app_data">Export app data</string>
     <string name="settings_export_app_data_warning_title">Export sensitive app data?</string>
     <string name="settings_export_app_data_warning_message">This complete backup includes provider credentials, custom headers, environment variables, and other private settings. Store it securely and do not share it.</string>

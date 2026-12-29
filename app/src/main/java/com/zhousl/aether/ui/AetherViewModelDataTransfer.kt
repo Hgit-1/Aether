@@ -32,7 +32,6 @@ import com.zhousl.aether.data.normalizeReasoningEffort
 import com.zhousl.aether.data.AppThemeMode
 import com.zhousl.aether.data.CurrentOnboardingVersion
 import com.zhousl.aether.data.DiagnosticRedactor
-import com.zhousl.aether.data.InstalledSkill
 import com.zhousl.aether.data.InstalledPiExtension
 import com.zhousl.aether.data.PiExtensionInstallKind
 import com.zhousl.aether.data.PiExtensionCatalogEntry
@@ -69,7 +68,7 @@ import com.zhousl.aether.data.SessionExecutionState
 import com.zhousl.aether.data.SessionTurnEvent
 import com.zhousl.aether.data.SessionTurnOutcome
 import com.zhousl.aether.data.SessionTurnRequest
-import com.zhousl.aether.data.parseChatSessions
+import com.zhousl.aether.data.parseChatSessionsForMigration
 import com.zhousl.aether.data.parseCustomHeaders
 import com.zhousl.aether.data.parseProviderConfigs
 import com.zhousl.aether.data.serializeProviderConfigs
@@ -435,7 +434,8 @@ internal suspend fun AetherViewModel.buildFullAppExportJson(
                 ?.let { exported ->
                     val path = exported.optString("exported_path")
                     val jsonl = path.takeIf(String::isNotBlank)
-                        ?.let { filePath -> runCatchingPreservingCancellation { runtime.alpineRuntime.resolveGuestPath(filePath).readText(Charsets.UTF_8) }.getOrNull() }
+                        ?.let { filePath -> runtime.alpineRuntime.resolveGuestPath(filePath).readText(Charsets.UTF_8) }
+                        ?.also { check(it.isNotBlank()) { "Empty session transcript." } }
                     piSessions.put(JSONObject().apply {
                         put("sessionId", session.id)
                         put("jsonlPath", path)
@@ -466,12 +466,9 @@ internal suspend fun AetherViewModel.buildFullAppExportJson(
 
 internal fun AetherViewModel.parseFullAppImport(
         json: JSONObject,
-        installedSkills: List<InstalledSkill>,
     ): AetherViewModel.ImportedAppData {
-        val sessions = sanitizeImportedSessions(
-            sessions = parseChatSessions(json.optJSONArray("sessions")?.toString().orEmpty()),
-            installedSkillIds = installedSkills.map { it.id }.toSet(),
-        )
+        val parsed = parseChatSessionsForMigration(json.getJSONArray("sessions").toString())
+        require(!parsed.recoveredFromCorruption) { "Invalid conversation data." }
         val piSessions = buildMap {
             val entries = json.optJSONArray("piSessions") ?: JSONArray()
             for (index in 0 until entries.length()) {
@@ -484,11 +481,11 @@ internal fun AetherViewModel.parseFullAppImport(
         return AetherViewModel.ImportedAppData(
             settings = parseImportedSettings(json.optJSONObject("settings")),
             providerConfigs = parseProviderConfigs(json.optJSONArray("providerConfigs")?.toString().orEmpty()),
-            sessions = sessions,
+            sessions = parsed.sessions,
             currentSessionId = json.optString("currentSessionId")
-                .takeIf { id -> id == DraftSessionId || sessions.any { it.id == id } }
+                .takeIf { id -> id == DraftSessionId || parsed.sessions.any { it.id == id } }
                 ?: DraftSessionId,
-            installedSkills = installedSkills,
+            installedSkills = emptyList(),
             mcpServers = emptyList(),
             piSessions = piSessions,
         )

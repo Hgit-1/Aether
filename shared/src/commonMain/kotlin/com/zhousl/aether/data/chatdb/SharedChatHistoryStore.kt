@@ -523,6 +523,7 @@ class SharedChatHistoryStore(
         selectedModelKey: String = "",
         titleOverride: String? = null,
         hasCustomTitle: Boolean = false,
+        makeCurrent: Boolean = true,
     ) = writeMutex.withLock {
         database.withTransaction {
             val metadata = deriveSharedSessionMetadata(messages)
@@ -561,13 +562,15 @@ class SharedChatHistoryStore(
                 retainedAgentMessageIds = messages.allBranchMessageIds(),
                 workspaceFileRefs = messages.toWorkspaceFileRefs(sessionId),
             )
-            dao.upsertMeta(
-                ChatStateMetaEntity(
-                    currentSessionId = sessionId,
-                    roomMigrationComplete = true,
-                    workspaceFileRefsComplete = true,
+            if (makeCurrent) {
+                dao.upsertMeta(
+                    ChatStateMetaEntity(
+                        currentSessionId = sessionId,
+                        roomMigrationComplete = true,
+                        workspaceFileRefsComplete = true,
+                    )
                 )
-            )
+            }
         }
     }
 

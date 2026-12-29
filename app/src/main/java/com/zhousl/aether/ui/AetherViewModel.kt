@@ -71,7 +71,7 @@ import com.zhousl.aether.data.SessionExecutionState
 import com.zhousl.aether.data.SessionTurnEvent
 import com.zhousl.aether.data.SessionTurnOutcome
 import com.zhousl.aether.data.SessionTurnRequest
-import com.zhousl.aether.data.parseChatSessions
+import com.zhousl.aether.data.decodeFullAppBackup
 import com.zhousl.aether.data.parseCustomHeaders
 import com.zhousl.aether.data.parseProviderConfigs
 import com.zhousl.aether.data.serializeProviderConfigs
@@ -183,6 +183,7 @@ class AetherViewModel(
     internal val settingsRepository = runtime.settingsRepository
     private val projectHeaderDrafts = ProjectHeaderDrafts()
     private val projectChatOpenMutex = Mutex()
+    private val appRestoreMutex = Mutex()
     private val modKernel = runtime.modKernel
     internal val chatStateStore = runtime.chatStateStore
     internal val extensionsRepository = runtime.extensionsRepository
@@ -2096,7 +2097,8 @@ class AetherViewModel(
                 val piSession = runCatchingPreservingCancellation { piKernelBridge.exportSessionJsonl(sessionId) }.getOrNull()
                 val piPath = piSession?.optString("exported_path").orEmpty()
                 val piJsonl = piPath.takeIf(String::isNotBlank)
-                    ?.let { path -> runCatchingPreservingCancellation { runtime.alpineRuntime.resolveGuestPath(path).readText(Charsets.UTF_8) }.getOrNull() }
+                    ?.let { path -> runtime.alpineRuntime.resolveGuestPath(path).readText(Charsets.UTF_8) }
+                    ?.also { check(it.isNotBlank()) { "Empty session transcript." } }
                 writeTextToUri(
                     uri = destinationUri,
                     text = JSONObject().apply {
@@ -2158,39 +2160,41 @@ class AetherViewModel(
 
     fun importAllDataFromUri(sourceUri: Uri) {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatchingPreservingCancellation {
-                    val rawValue = readTextFromUri(sourceUri)
-                    val json = JSONObject(rawValue)
-                    val importedSkills = skillManager.importSkillBundles(json.optJSONArray("skillBundles"))
-                    json.optJSONObject("extensionArchive")?.let { archive ->
-                        piExtensionManager.restoreArchive(archive)
-                    }
-                    parseFullAppImport(json, importedSkills)
-                }
+            if (!appRestoreMutex.tryLock()) {
+                emitTransientMessage(uiString(R.string.restore_busy))
+                return@launch
             }
-            result
-                .onSuccess { imported ->
-                    imported.piSessions.forEach { (sessionId, jsonl) ->
-                        runCatchingPreservingCancellation {
-                            val importedPi = piKernelBridge.importSessionJsonl(sessionId, jsonl)
-                            val path = importedPi.optString("session_file")
-                            runtime.chatRepository.upsertAgentSessionMetadata(
-                                chatSessionId = sessionId,
-                                piSessionId = sessionId,
-                                jsonlPath = path,
-                                runtime = _uiState.value.settings.defaultRuntimeId?.storageValue.orEmpty(),
-                                migrationVersion = 2,
-                            )
-                        }.onFailure { throwable ->
-                            diagnosticLogger.exception(
-                                category = "pi_bridge",
-                                event = "import_session_jsonl_failed",
-                                throwable = throwable,
-                                level = "warn",
-                                sessionId = sessionId,
-                            )
+            try {
+                runCatchingPreservingCancellation {
+                    val imported = withContext(Dispatchers.IO) {
+                        val rawValue = readTextFromUri(sourceUri)
+                        val (json, parsed) = runCatchingPreservingCancellation {
+                            decodeFullAppBackup(rawValue)
+                            val root = JSONObject(rawValue)
+                            root to parseFullAppImport(root)
+                        }.getOrElse {
+                            // Parser diagnostics can contain credentials from the selected file.
+                            error(getApplication<Application>().getString(R.string.restore_invalid_backup))
                         }
+                        check(sessionExecutionManager.executionStates.value.values.none { it.isRunning }) {
+                            getApplication<Application>().getString(R.string.restore_busy)
+                        }
+                        val skills = skillManager.importSkillBundles(json.getJSONArray("skillBundles"))
+                        json.optJSONObject("extensionArchive")?.let { piExtensionManager.restoreArchive(it) }
+                        parsed.copy(
+                            installedSkills = skills,
+                            sessions = sanitizeImportedSessions(parsed.sessions, skills.map { it.id }.toSet()),
+                        )
+                    }
+                    imported.piSessions.forEach { (sessionId, jsonl) ->
+                        val importedPi = piKernelBridge.importSessionJsonl(sessionId, jsonl)
+                        runtime.chatRepository.upsertAgentSessionMetadata(
+                            chatSessionId = sessionId,
+                            piSessionId = sessionId,
+                            jsonlPath = importedPi.getString("session_file"),
+                            runtime = imported.settings.defaultRuntimeId?.storageValue.orEmpty(),
+                            migrationVersion = 2,
+                        )
                     }
                     settingsRepository.replaceImportedSettings(
                         settings = imported.settings,
@@ -2201,17 +2205,13 @@ class AetherViewModel(
                         writeIntent = PersistedChatWriteIntent.ReplaceFromImport,
                     ) {
                         it.copy(
-                            sessions = imported.sessions.map { session ->
-                                session.copy(activeMcpServerIds = emptyList())
-                            },
+                            sessions = imported.sessions,
                             currentSessionId = imported.currentSessionId,
                         )
                     }
                     _uiState.update { current ->
                         current.copy(
-                            sessions = imported.sessions.map { session ->
-                                session.copy(activeMcpServerIds = emptyList())
-                            },
+                            sessions = imported.sessions,
                             currentSessionId = imported.currentSessionId,
                             draftInput = "",
                             draftAttachments = emptyList(),
@@ -2229,10 +2229,12 @@ class AetherViewModel(
                     }
                     refreshPiExtensionState(loadCatalog = false)
                     emitTransientMessage(uiString(R.string.message_app_data_imported))
-                }
-                .onFailure { throwable ->
+                }.onFailure { throwable ->
                     emitTransientMessage(uiString(R.string.message_app_data_import_failed, throwable.userFacingMessage()))
                 }
+            } finally {
+                appRestoreMutex.unlock()
+            }
         }
     }
 

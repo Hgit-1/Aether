@@ -210,6 +210,7 @@ import com.zhousl.aether.data.lowestAvailableReasoningEffort
 import com.zhousl.aether.data.CurrentOnboardingVersion
 import com.zhousl.aether.data.OnboardingStarterPrompt
 import com.zhousl.aether.data.SharedAppDataManager
+import com.zhousl.aether.data.InvalidAppBackupException
 import com.zhousl.aether.data.SharedAppDataRestoreResult
 import com.zhousl.aether.data.SharedDiagnosticLogger
 import com.zhousl.aether.data.SharedDiagnosticRedactor
@@ -343,6 +344,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -1258,6 +1260,7 @@ fun IosComposeApp(
                 selectedModelKey = target.selectedModelKey,
                 titleOverride = target.title,
                 hasCustomTitle = target.hasCustomTitle,
+                makeCurrent = currentSession === target,
             )
             val summary = SharedConversationSummary(
                 id = target.id,
@@ -1987,13 +1990,15 @@ fun IosComposeApp(
             }
             val value = rawValue.trim()
             if (value.isEmpty() && attachments.isEmpty()) return
-            if (value.equals(SharedCompactCommand, ignoreCase = true)) {
+            // A queued turn already consumed its own input. It must not consume a newer edit.
+            val usesComposer = submissionType != "scheduled" && submissionType != "queue"
+            if (usesComposer && value.equals(SharedCompactCommand, ignoreCase = true)) {
                 compactSession(target)
                 return
             }
             if (target.job?.isActive == true) {
                 target.queuedTurns += SharedPendingTurn(text = value, attachments = attachments)
-                target.input = ""
+                if (usesComposer) target.input = ""
                 return
             }
             val modelOptions = providerConfigs.availableModelOptions()
@@ -2019,7 +2024,7 @@ fun IosComposeApp(
                 if (currentSession === target) sessionId = target.id
                 sessions.add(0, SharedConversationSummary(target.id, target.title))
             }
-            val editingIndex = target.editingMessageId.takeIf(String::isNotBlank)?.let { editingId ->
+            val editingIndex = target.editingMessageId.takeIf { usesComposer && it.isNotBlank() }?.let { editingId ->
                 target.messages.indexOfFirst { it.id == editingId && it.fromUser }
             } ?: -1
             val resolvedPiBranchMessageId = piBranchMessageId ?: if (editingIndex >= 0) {
@@ -2054,7 +2059,7 @@ fun IosComposeApp(
                     target.messages += it
                 }
             }
-            target.input = ""
+            if (usesComposer) target.input = ""
             if (config == null || !config.isSharedProviderSetupValid()) {
                 val completedAt = platformCurrentTimeMillis()
                 target.messages += SharedChatMessage(
@@ -3790,7 +3795,14 @@ fun IosComposeApp(
                                 val manager = checkNotNull(appDataManager) {
                                     "App data storage is unavailable."
                                 }
-                                manager.restoreJson(picked.bytes.decodeToString())
+                                if (currentSession.isWorking || sessionStates.values.any { it.isWorking }) {
+                                    error(getString(Res.string.restore_busy))
+                                }
+                                try {
+                                    manager.restoreJson(picked.bytes.decodeToString())
+                                } catch (_: InvalidAppBackupException) {
+                                    error(getString(Res.string.restore_invalid_backup))
+                                }
                             }.onSuccess { restored ->
                                 if (restored != null) {
                                     val persisted = restored.persistedSettings

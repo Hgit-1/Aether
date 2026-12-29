@@ -1,5 +1,6 @@
 package com.zhousl.aether.data
 
+import com.zhousl.aether.ui.ChatSession
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.json.JSONArray
@@ -10,6 +11,19 @@ import org.junit.Test
 
 class ScheduledTaskModelsTest {
     private val zoneId: ZoneId = ZoneId.of("Asia/Shanghai")
+
+    @Test
+    fun scheduledUpdatesDoNotSelectTheBackgroundConversation() {
+        val foreground = ChatSession("editing", "Edit", "draft", messages = emptyList())
+        val scheduled = ChatSession("scheduled-1", "Job", "new", messages = emptyList())
+        val state = PersistedChatState(sessions = listOf(foreground))
+        val firstRun = state.withScheduledSession(scheduled)
+        assertEquals(state.currentSessionId, firstRun.currentSessionId)
+        val updated = scheduled.copy(preview = "done")
+        val nextRun = firstRun.copy(currentSessionId = foreground.id).withScheduledSession(updated)
+        assertEquals(foreground.id, nextRun.currentSessionId)
+        assertEquals(listOf(updated, foreground), nextRun.sessions)
+    }
 
     @Test
     fun dailyScheduleChoosesNextConfiguredTime() {

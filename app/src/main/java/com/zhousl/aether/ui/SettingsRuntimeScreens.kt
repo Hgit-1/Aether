@@ -1180,6 +1180,22 @@ internal fun DeveloperSettingsPage(
     onTermuxReadyForTestingChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
+    var confirmRestore by rememberSaveable { mutableStateOf(false) }
+    if (confirmRestore) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmRestore = false },
+        title = { Text(stringResource(R.string.settings_import_app_data)) },
+        text = { Text(stringResource(R.string.restore_replace_warning)) },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { confirmRestore = false }) {
+                Text(stringResource(android.R.string.cancel))
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { confirmRestore = false; onImportAppData() }) {
+                Text(stringResource(R.string.restore_choose_backup))
+            }
+        },
+    )
     SubPageScaffold(title = title, onBack = onBack) {
         Text(
             text = stringResource(R.string.settings_developer_description),
@@ -1206,7 +1222,7 @@ internal fun DeveloperSettingsPage(
                 Spacer(Modifier.height(16.dp))
                 SettingsSubtleActionButton(
                     label = stringResource(R.string.settings_import_app_data),
-                    onClick = onImportAppData,
+                    onClick = { confirmRestore = true },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))

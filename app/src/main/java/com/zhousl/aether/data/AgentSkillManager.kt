@@ -346,7 +346,7 @@ class AgentSkillManager(
     fun exportSkillBundles(skills: List<InstalledSkill>): JSONArray =
         JSONArray().apply {
             skills.sortedBy { it.name.lowercase(Locale.US) }
-                .mapNotNull { skill -> runCatching { exportSkillBundle(skill) }.getOrNull() }
+                .map { skill -> checkNotNull(exportSkillBundle(skill)) { "Unable to export Skill: ${skill.name}" } }
                 .forEach(::put)
         }
 
@@ -354,9 +354,7 @@ class AgentSkillManager(
         if (bundles == null) return@withContext emptyList()
         buildList {
             for (index in 0 until bundles.length()) {
-                val bundle = bundles.optJSONObject(index) ?: continue
-                val installedSkill = runCatchingCancellable { importSkillBundle(bundle) }.getOrNull() ?: continue
-                add(installedSkill)
+                add(importSkillBundle(bundles.getJSONObject(index)))
             }
         }.sortedBy { it.name.lowercase(Locale.US) }
     }

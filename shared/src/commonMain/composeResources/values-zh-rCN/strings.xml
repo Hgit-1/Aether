@@ -322,6 +322,10 @@
     <string name="settings_app_data">应用数据</string>
     <string name="settings_app_data_description">以 JSON 导入或导出完整的本地 Aether 数据集。</string>
     <string name="settings_import_app_data">导入应用数据</string>
+    <string name="restore_replace_warning">恢复会替换本机对话、设置、技能和扩展。建议先导出当前数据，只选择来源可信的完整备份。</string>
+    <string name="restore_choose_backup">选择备份</string>
+    <string name="restore_busy">请等待正在运行的任务或其他恢复操作结束。</string>
+    <string name="restore_invalid_backup">请选择完整且版本受支持的应用备份。这里不能恢复单个会话。</string>
     <string name="settings_export_app_data">导出应用数据</string>
     <string name="settings_export_app_data_warning_title">导出敏感应用数据？</string>
     <string name="settings_export_app_data_warning_message">此完整备份包含提供方凭据、自定义请求头、环境变量及其他隐私设置。请妥善保管，不要分享给他人。</string>

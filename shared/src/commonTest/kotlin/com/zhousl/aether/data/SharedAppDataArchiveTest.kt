@@ -23,6 +23,35 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class SharedAppDataArchiveTest {
     @Test
+    fun restoreRejectsIncompleteOrLossyInputWithoutChangingMigrationBehavior() {
+        val full = """{"schemaVersion":3,"exportType":"app","settings":{"themeMode":"system"},"providerConfigs":[],"sessions":[],"skillBundles":[]}"""
+        assertTrue(decodeFullAppBackup(full).sessions.isEmpty())
+        assertTrue(decodeFullAppBackup(full.replace(":3,", ":2,")).sessions.isEmpty())
+        val session = """{"id":"s","messages":[]}"""
+        val chat = full.replace("\"sessions\":[]", "\"sessions\":[$session]")
+        assertEquals("s", decodeFullAppBackup(chat).sessions.single().id)
+        val withTranscript = chat.dropLast(1) +
+            """, "piSessions":[{"sessionId":"s","jsonl":"{\"type\":\"session\",\"id\":\"s\"}\n"}]}"""
+        assertEquals("s", decodeFullAppBackup(withTranscript).piSessions.single().sessionId)
+        val badSkills = full.replace("\"skillBundles\":[]", "\"skillBundles\":[{}]")
+        assertTrue(decodeSharedAppDataArchive(badSkills).skillBundles.isEmpty())
+        listOf(
+            "{}",
+            """{"schemaVersion":1,"exportType":"session","session":$session}""",
+            full.replace("\"app\"", "\"session\""),
+            full.replace(":3,", ":99,"),
+            full.replace(":3,", ":\"3\","),
+            full.replace("\"sessions\":[],", ""),
+            full.replace("\"providerConfigs\":[],", ""),
+            full.dropLast(1) + ",\"extensionArchive\":{}}",
+            chat.replace("[$session]", "[$session,$session]"),
+            chat.replace("\"messages\":[]", "\"messages\":[{\"id\":\"m\"}]"),
+            chat.dropLast(1) + """, "piSessions":[{"sessionId":"s","jsonl":"{}"}]}""",
+            badSkills,
+        ).forEach { raw -> assertFailsWith<InvalidAppBackupException> { decodeFullAppBackup(raw) } }
+    }
+
+    @Test
     fun phoneUsePreferencesSurviveCrossPlatformArchive() {
         val archive = decodeSharedAppDataArchive(archiveJson(currentSessionId = "draft", includeSession = false))
         val settings = archive.settings.copy(
@@ -158,7 +187,9 @@ class SharedAppDataArchiveTest {
             ),
         )
 
-        val decoded = decodeSharedAppDataArchive(encodeSharedAppDataArchive(archive))
+        val encoded = encodeSharedAppDataArchive(archive)
+        val decoded = decodeSharedAppDataArchive(encoded)
+        assertEquals(decoded, decodeFullAppBackup(encoded))
 
         assertEquals("secret", parseProviderConfigs(decoded.providerConfigs.toString()).single().apiKey)
         assertEquals("Answer", decoded.sessions.single().messages.last().text)

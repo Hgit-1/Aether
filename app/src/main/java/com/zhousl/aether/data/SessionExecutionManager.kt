@@ -470,10 +470,8 @@ class SessionExecutionManager(
         val persistedSessionWithMessages = chatRepository.getSessionWithMessages(sessionId)
 
         chatStateStore.updateAndFlush { persisted ->
-            val updatedSessions = persisted.sessions.toMutableList()
-            val existingIndex = updatedSessions.indexOfFirst { it.id == sessionId }
-            val updatedSession = if (existingIndex >= 0) {
-                val existing = updatedSessions.removeAt(existingIndex)
+            val existing = persisted.sessions.firstOrNull { it.id == sessionId }
+            val updatedSession = if (existing != null) {
                 val baseMessages = existing.messages.ifEmpty {
                     persistedSessionWithMessages?.messages.orEmpty()
                 }
@@ -495,11 +493,7 @@ class SessionExecutionManager(
             activeMcpServerIds = updatedSession.activeMcpServerIds
             agentModeEnabled = updatedSession.agentModeEnabled
             chromeEnabled = updatedSession.chromeEnabled
-            updatedSessions.add(0, updatedSession)
-            persisted.copy(
-                sessions = updatedSessions,
-                currentSessionId = sessionId,
-            )
+            persisted.withScheduledSession(updatedSession)
         }
 
         startTurn(

@@ -639,6 +639,10 @@
     <string name="settings_app_data_description">Импортируйте или экспортируйте полный локальный набор данных Aether в формате JSON.</string>
 
     <string name="settings_import_app_data">Импорт данных приложения</string>
+    <string name="restore_replace_warning">Локальные чаты, настройки, навыки и расширения будут заменены. Сначала экспортируйте текущие данные. Выбирайте полную резервную копию из надёжного источника.</string>
+    <string name="restore_choose_backup">Выбрать копию</string>
+    <string name="restore_busy">Дождитесь завершения задач или другого восстановления.</string>
+    <string name="restore_invalid_backup">Выберите полную резервную копию приложения поддерживаемой версии. Здесь нельзя восстановить отдельный чат.</string>
 
     <string name="settings_export_app_data">Экспорт данных приложения</string>
 

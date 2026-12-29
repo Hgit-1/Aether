@@ -6,6 +6,10 @@ import com.zhousl.aether.ui.MessageDisplayKind
 import com.zhousl.aether.ui.MessageAuthor
 import com.zhousl.aether.ui.syncActiveBranches
 
+/** Move a background conversation to the top without moving the foreground composer. */
+internal fun PersistedChatState.withScheduledSession(updated: ChatSession): PersistedChatState =
+    copy(sessions = listOf(updated) + sessions.filterNot { it.id == updated.id })
+
 internal fun ChatSession.withDerivedMessages(
     messages: List<ChatMessage>,
 ): ChatSession {

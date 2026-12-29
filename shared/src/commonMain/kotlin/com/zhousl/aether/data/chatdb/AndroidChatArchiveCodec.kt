@@ -14,13 +14,17 @@ import kotlinx.serialization.json.put
 internal fun encodeAndroidChatSessions(sessions: List<PersistedChatSession>): JsonArray =
     buildJsonArray { sessions.forEach { add(it.toAndroidChatSessionJson()) } }
 
-internal fun decodeAndroidChatSessions(value: JsonArray): List<PersistedChatSession> =
+internal fun decodeAndroidChatSessions(
+    value: JsonArray,
+    recoverCorruption: Boolean = true,
+): List<PersistedChatSession> =
     runCatching {
         value.mapIndexed { index, element ->
             checkNotNull(element as? JsonObject) { "Invalid chat session at index $index" }
                 .toPersistedChatSession(index)
         }
     }.getOrElse { failure ->
+        if (!recoverCorruption) throw IllegalArgumentException("Invalid conversation data.", failure)
         listOf(corruptedAndroidChatStateSession(value.toString(), failure))
     }
 
