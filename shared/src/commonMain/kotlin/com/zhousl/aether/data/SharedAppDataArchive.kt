@@ -64,6 +64,25 @@ data class SharedAppDataRestoreResult(
     val mcpServers: List<SharedMcpServerConfig>,
 )
 
+internal suspend fun readSharedPiTranscript(
+    bridge: SharedPiBridgeClient,
+    runtime: MultiplatformLocalRuntime,
+    sessionId: String,
+): String? {
+    val exported = bridge.exportSessionJsonl(sessionId)
+    if (exported["has_transcript"]?.jsonPrimitive?.booleanOrNull == false) return null
+    val path = exported["exported_path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    check(path.isNotBlank()) { "Missing session transcript path." }
+    return try {
+        runtime.fileSystem.read(path).decodeToString().also { check(it.isNotBlank()) { "Empty session transcript." } }
+    } finally {
+        if (exported["temporary"]?.jsonPrimitive?.booleanOrNull == true &&
+            path.substringAfterLast('/').matches(Regex("session-[a-f0-9-]{36}\\.jsonl"))) {
+            withContext(NonCancellable) { runCatching { runtime.fileSystem.remove(path) } }
+        }
+    }
+}
+
 class SharedAppDataManager(
     private val settingsStore: AetherSettingsStore,
     private val historyStore: SharedChatHistoryStore,
@@ -104,12 +123,7 @@ class SharedAppDataManager(
         )
         val sessions = historyStore.loadAll().map { it.copy(activeSkills = emptyList()) }
         val piSessions = sessions.mapNotNull { session ->
-            val exported = runCatchingCancellable { bridgeClient.exportSessionJsonl(session.id) }
-                .getOrNull() ?: return@mapNotNull null
-            val path = exported["exported_path"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (path.isBlank()) return@mapNotNull null
-            val jsonl = runtime.fileSystem.read(path).decodeToString()
-            check(jsonl.isNotBlank()) { "Empty session transcript." }
+            val jsonl = readSharedPiTranscript(bridgeClient, runtime, session.id) ?: return@mapNotNull null
             SharedPiSessionArchive(sessionId = session.id, jsonl = jsonl)
         }
         return SharedAppDataArchive(

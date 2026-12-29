@@ -39,6 +39,8 @@ class SharedAppDataArchiveTest {
             "{}",
             """{"schemaVersion":1,"exportType":"session","session":$session}""",
             full.replace("\"app\"", "\"session\""),
+            withTranscript.replace("\\n", "\\n{broken"),
+            withTranscript.replace("\\n", """\n{\"type\":\"custom\",\"id\":\"b\",\"parentId\":\"missing\"}"""),
             full.replace(":3,", ":99,"),
             full.replace(":3,", ":\"3\","),
             full.replace("\"sessions\":[],", ""),

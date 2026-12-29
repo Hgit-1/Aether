@@ -2,6 +2,7 @@ package com.zhousl.aether.data
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -48,14 +49,36 @@ internal fun requireFullAppBackup(root: JsonObject) {
             val transcript = item["jsonl"] as? JsonPrimitive
             require(transcript != null && transcript.isString) { "Invalid session transcript." }
             if (transcript.content.isNotBlank()) {
-                val header = Json.parseToJsonElement(transcript.content.substringBefore('\n')) as? JsonObject
-                require(header != null && header["type"] == JsonPrimitive("session") && header["id"] == item["sessionId"]) {
-                    "Session transcript does not match the conversation."
-                }
+                validateBackupTranscript(transcript.content, (item["sessionId"] as JsonPrimitive).content)
             }
         }
     }
     require(parseProviderConfigs(accounts.toString()).size == accounts.size) { "Unreadable provider configuration." }
+}
+
+// Match the bridge's JSONL checks before either platform starts writing skills or settings.
+private fun validateBackupTranscript(jsonl: String, sessionId: String) {
+    require(sessionId.none { it in "/\\\u0000\r\n" }) { "Invalid session ID." }
+    val seen = mutableSetOf<String>()
+    jsonl.lineSequence().forEachIndexed { index, line ->
+        if (index > 0 && line.isBlank()) return@forEachIndexed
+        val entry = Json.parseToJsonElement(line) as? JsonObject ?: error("Invalid transcript entry.")
+        val type = entry["type"] as? JsonPrimitive
+        val id = entry["id"] as? JsonPrimitive
+        require(type != null && type.isString && id != null && id.isString && id.content.isNotEmpty())
+        if (index == 0) {
+            require(type.content == "session" && id.content == sessionId)
+        } else {
+            val parent = entry["parentId"]
+            require(parent == null || parent == JsonNull ||
+                (parent is JsonPrimitive && parent.isString && parent.content in seen))
+            require(type.content != "session" && seen.add(id.content))
+            if (type.content == "message") {
+                val role = (entry["message"] as? JsonObject)?.get("role") as? JsonPrimitive
+                require(role?.isString == true)
+            }
+        }
+    }
 }
 
 private fun JsonArray.checkedIds(key: String = "id"): Set<String> {

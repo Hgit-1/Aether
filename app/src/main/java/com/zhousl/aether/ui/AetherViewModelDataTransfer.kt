@@ -423,25 +423,32 @@ internal fun AetherViewModel.runLogcatCommand(command: List<String>): AetherView
         }
     }
 
+internal suspend fun AetherViewModel.readPiTranscript(sessionId: String): String? {
+    val exported = piKernelBridge.exportSessionJsonl(sessionId)
+    if (!exported.optBoolean("has_transcript", true)) return null
+    val path = exported.getString("exported_path")
+    check(path.isNotBlank()) { "Missing session transcript path." }
+    val file = runtime.alpineRuntime.resolveGuestPath(path)
+    return try {
+        file.readText(Charsets.UTF_8).also { check(it.isNotBlank()) { "Empty session transcript." } }
+    } finally {
+        if (exported.optBoolean("temporary") && file.name.matches(Regex("session-[a-f0-9-]{36}\\.jsonl"))) {
+            file.delete()
+        }
+    }
+}
+
 internal suspend fun AetherViewModel.buildFullAppExportJson(
         snapshot: AetherUiState,
         sessions: List<ChatSession>,
     ): JSONObject {
         val piSessions = JSONArray()
         sessions.forEach { session ->
-            runCatchingPreservingCancellation { piKernelBridge.exportSessionJsonl(session.id) }
-                .getOrNull()
-                ?.let { exported ->
-                    val path = exported.optString("exported_path")
-                    val jsonl = path.takeIf(String::isNotBlank)
-                        ?.let { filePath -> runtime.alpineRuntime.resolveGuestPath(filePath).readText(Charsets.UTF_8) }
-                        ?.also { check(it.isNotBlank()) { "Empty session transcript." } }
-                    piSessions.put(JSONObject().apply {
-                        put("sessionId", session.id)
-                        put("jsonlPath", path)
-                        put("jsonl", jsonl ?: "")
-                    })
-                }
+            val jsonl = readPiTranscript(session.id) ?: return@forEach
+            piSessions.put(JSONObject().apply {
+                put("sessionId", session.id)
+                put("jsonl", jsonl)
+            })
         }
         return JSONObject().apply {
             put("schemaVersion", 3)

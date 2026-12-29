@@ -2094,11 +2094,8 @@ class AetherViewModel(
         viewModelScope.launch {
             val didExport = runDataExport {
                 val session = runtime.chatRepository.getSessionWithMessages(sessionId) ?: return@runDataExport false
-                val piSession = runCatchingPreservingCancellation { piKernelBridge.exportSessionJsonl(sessionId) }.getOrNull()
-                val piPath = piSession?.optString("exported_path").orEmpty()
-                val piJsonl = piPath.takeIf(String::isNotBlank)
-                    ?.let { path -> runtime.alpineRuntime.resolveGuestPath(path).readText(Charsets.UTF_8) }
-                    ?.also { check(it.isNotBlank()) { "Empty session transcript." } }
+                // A single conversation remains exportable when the runtime is offline.
+                val piJsonl = runCatchingPreservingCancellation { readPiTranscript(sessionId) }.getOrNull()
                 writeTextToUri(
                     uri = destinationUri,
                     text = JSONObject().apply {
@@ -2108,8 +2105,7 @@ class AetherViewModel(
                         put("session", session.copy(messages = syncActiveBranches(session.messages)).toJson())
                         put("piSession", JSONObject().apply {
                             put("sessionId", sessionId)
-                            put("jsonlPath", piPath)
-                            put("jsonl", piJsonl ?: "")
+                            put("jsonl", piJsonl.orEmpty())
                         })
                     }.toString(2),
                 )

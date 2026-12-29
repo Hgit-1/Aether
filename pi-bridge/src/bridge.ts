@@ -94,6 +94,8 @@ import {
 import { reserveProtocolStdout, writeProtocolFrame } from "./protocol-output.js";
 import { OperationRecovery } from "./operation-recovery.js";
 import { repairResponsesInput } from "./responses-recovery.js";
+import { latestSessionFile, persistImportedTranscript, validateTranscript } from "./session-files.js";
+import { randomUUID } from "node:crypto";
 import { shutdownExtensionDependencyInstalls } from "./extension-dependencies.js";
 import { errorMessageWithCause, fetchAttemptContext, type FetchAttemptTracker } from "./network.js";
 import { BridgeCredentialStore, clearSharedCredential, replaceSharedCredential } from "./credentials.js";
@@ -1907,14 +1909,10 @@ async function createSessionManager(
     path.join(os.homedir(), ".aether", "agent-sessions"),
   );
   await fs.mkdir(sessionDirectory, { recursive: true });
-  const suffix = `_${sessionId}.jsonl`;
-  const existing = (await fs.readdir(sessionDirectory))
-    .filter((entry) => entry.endsWith(suffix))
-    .sort()
-    .at(-1);
+  const existing = await latestSessionFile(sessionDirectory, sessionId);
   if (existing) {
     return {
-      manager: SessionManager.open(path.join(sessionDirectory, existing), sessionDirectory, cwd),
+      manager: SessionManager.open(existing, sessionDirectory, cwd),
       existed: true,
     };
   }
@@ -2553,38 +2551,40 @@ async function reloadNativeAgentSession(payload: JsonObject): Promise<JsonObject
   return { ...nativeSessionPayload(state), reloaded: true, scheduled: false };
 }
 
-function exportNativeAgentSession(payload: JsonObject): JsonObject {
-  const state = nativeSessionFromPayload(payload);
-  const outputPath = asString(payload.output_path).trim() || undefined;
-  return {
-    ...nativeSessionPayload(state),
-    exported_path: state.session.exportToJsonl(outputPath),
-  };
+async function exportNativeAgentSession(payload: JsonObject): Promise<JsonObject> {
+  const id = asString(payload.session_id).trim();
+  if (!id) throw new Error("session_id is required for export.");
+  const destination = asString(payload.output_path).trim();
+  const outputPath = destination || `session-${randomUUID()}.jsonl`;
+  const state = agentSessions.get(id);
+  if (state) {
+    return { ...nativeSessionPayload(state), has_transcript: true, temporary: !destination, exported_path: state.session.exportToJsonl(outputPath) };
+  }
+  // A restart evicts live agents. Read the current branch without starting a
+  // model, installing extensions, or returning the abandoned branches on disk.
+  const directory = asString(payload.session_directory, path.join(os.homedir(), ".aether", "agent-sessions"));
+  const file = await latestSessionFile(directory, id);
+  if (!file) return { session_id: id, has_transcript: false, exported_path: "" };
+  validateTranscript(await fs.readFile(file, "utf8"), id);
+  const manager = SessionManager.open(file, directory);
+  const entries = [manager.getHeader(), ...manager.getBranch()];
+  const exported = path.resolve(outputPath);
+  await fs.mkdir(path.dirname(exported), { recursive: true });
+  await fs.writeFile(exported, entries.map(entry => JSON.stringify(entry)).join("\n") + "\n", { flag: "wx", mode: 0o600 });
+  return { session_id: id, has_transcript: true, temporary: !destination, exported_path: exported };
 }
 
 async function importNativeAgentSession(payload: JsonObject): Promise<JsonObject> {
   const sessionId = asString(payload.session_id).trim();
   const jsonl = asString(payload.jsonl);
   if (!sessionId || !jsonl.trim()) throw new Error("session_id and jsonl are required.");
-  const firstLine = jsonl.split(/\r?\n/, 1)[0] ?? "";
-  let header: JsonObject;
-  try {
-    header = JSON.parse(firstLine) as JsonObject;
-  } catch {
-    throw new Error("Pi JSONL header is invalid.");
-  }
-  if (header.type !== "session" || asString(header.id) !== sessionId) {
-    throw new Error("Pi JSONL header/session id mismatch.");
-  }
+  const active = agentSessions.get(sessionId);
+  if (active && !active.session.isIdle) throw new Error("Cannot restore a running Pi session.");
   const sessionDirectory = asString(
     payload.session_directory,
     path.join(os.homedir(), ".aether", "agent-sessions"),
   );
-  await fs.mkdir(sessionDirectory, { recursive: true });
-  const target = path.join(sessionDirectory, `${Date.now()}_${sessionId}.jsonl`);
-  const temporary = `${target}.tmp-${process.pid}`;
-  await fs.writeFile(temporary, jsonl.endsWith("\n") ? jsonl : `${jsonl}\n`, "utf8");
-  await fs.rename(temporary, target);
+  const target = await persistImportedTranscript(sessionDirectory, sessionId, jsonl);
   await closeNativeAgentSession(sessionId);
   return { imported: true, session_id: sessionId, session_file: target };
 }
@@ -3333,7 +3333,7 @@ async function handleRequest(request: BridgeRequest): Promise<void> {
       writeResponse(id, await reloadNativeAgentSession(payload));
       return;
     case "export_session_jsonl":
-      writeResponse(id, exportNativeAgentSession(payload));
+      writeResponse(id, await exportNativeAgentSession(payload));
       return;
     case "import_session_jsonl":
       writeResponse(id, await importNativeAgentSession(payload));

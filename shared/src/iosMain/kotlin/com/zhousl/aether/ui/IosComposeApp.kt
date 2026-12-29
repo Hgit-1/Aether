@@ -211,6 +211,7 @@ import com.zhousl.aether.data.CurrentOnboardingVersion
 import com.zhousl.aether.data.OnboardingStarterPrompt
 import com.zhousl.aether.data.SharedAppDataManager
 import com.zhousl.aether.data.InvalidAppBackupException
+import com.zhousl.aether.data.readSharedPiTranscript
 import com.zhousl.aether.data.SharedAppDataRestoreResult
 import com.zhousl.aether.data.SharedDiagnosticLogger
 import com.zhousl.aether.data.SharedDiagnosticRedactor
@@ -2741,14 +2742,12 @@ fun IosComposeApp(
                 runSharedAppCatching {
                     // The persisted conversation remains exportable when the agent
                     // runtime is unavailable or its session was interrupted.
-                    val pi = runSharedAppCatching { bridgeClient.exportSessionJsonl(state.id) }.getOrNull()
-                    val piPath = pi?.get("exported_path")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val piJsonl = piPath.takeIf(String::isNotBlank)
-                        ?.let { path -> runSharedAppCatching { runtime.fileSystem.read(path).decodeToString() }.getOrNull() }
+                    val piJsonl = runSharedAppCatching {
+                        readSharedPiTranscript(bridgeClient, runtime, state.id)
+                    }.getOrNull()
                     val exported = Json.parseToJsonElement(json).jsonObject.toMutableMap().apply {
                         put("piSession", buildJsonObject {
                             put("sessionId", state.id)
-                            put("jsonlPath", piPath)
                             put("jsonl", piJsonl.orEmpty())
                         })
                     }

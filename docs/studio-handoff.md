@@ -7,10 +7,14 @@
 - `2137ca7` 已区分供应商用量与本机余额备注，提供 Codex 官方入口。
 - 双端恢复入口使用严格校验，保留迁移读取器的容错能力。Android 增加覆盖警告，捕获写入阶段异常。调度任务不再强行选择后台会话；iOS 队列和调度跳过编辑器草稿。
 
+- `84ec88e` 在 Responses 请求序列化后检查工具结果。中断时原报错已用本地 HTTP 合成会话复现；修复后两次请求均只包含唯一有效结果，不改原始历史。没有调用真实付费模型。
+- 已实现冷启动备份：无活跃会话时按完整 ID、实际时间查找 Pi 文件，只导出当前分支。完整备份遇桥接异常不再静默丢历史，单会话导出保留离线降级。JSONL 导入前逐行检查，临时文件写完落盘再改名。
+- `pi-bridge` 的 `npm run check`、`npm run build` 及 9 个相关集成测试通过。复测使用隔离临时 HOME 和 USERPROFILE，在 `pi-bridge` 执行 `node --test --test-name-pattern='cold backups|imports validated Pi JSONL|bridge restart accepts|retry and edit fork|service tier|Responses recovery|cache mode|reconnects a failed provider' tests/bridge.test.mjs`。Android 和 iOS 未编译，需 SDK 环境。当前磁盘空间紧张。
+
 ## 待办（每轮选一项，按证据调整）
 
-1. Android 跨存储恢复还不是原子操作。检查技能目录、扩展、Pi 记录、设置、Room 的失败回滚及并发开聊；用故障注入覆盖部分写入，注意空间不足。iOS 有回滚但需验证回滚失败时的状态。核对没有活跃 Pi 会话与桥接器报错时如何区分，避免备份静默缺少历史。
-2. 针对中断恢复出现的 `No tool call found for function call output`，以合成会话验证请求与工具结果配对，避免重放已完成的副作用；不要用真实用户聊天作测试夹具。
+1. Android 跨存储恢复还不是原子操作。检查技能目录、扩展、Pi 记录、设置、Room 的失败回滚及并发开聊；用故障注入覆盖部分写入，注意空间不足。iOS 有回滚但需验证回滚失败时的状态。
+2. 在隔离环境验证大批量备份性能与中断后的临时文件清理。对无有效工具结果的中断不要自动再执行操作；勿用真实聊天作夹具。
 3. 检查 Android 和 iOS 聊天滚动、输入状态、工作区可访问性。优先有复现步骤和自动化验证的改动。
 
 ## 验收

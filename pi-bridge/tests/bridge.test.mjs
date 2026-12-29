@@ -1782,7 +1782,9 @@ test("imports validated Pi JSONL into a relocated session file", async (t) => {
   const exported = await client.request("jsonl-export", "export_session_jsonl", {
     session_id: "session-jsonl",
   });
+  assert.equal(exported.temporary, true);
   const jsonl = await readFile(exported.exported_path, "utf8");
+  await rm(exported.exported_path);
   await client.request("jsonl-close", "close_session", {
     session_id: "session-jsonl",
     session_file: exported.exported_path,
@@ -1801,6 +1803,43 @@ test("imports validated Pi JSONL into a relocated session file", async (t) => {
     }),
     /header\/session id mismatch/,
   );
+});
+
+test("cold backups find restored history rather than stale or similarly named sessions", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "aether-cold-backup-"));
+  const env = { HOME: home, USERPROFILE: home, PI_OFFLINE: "1" };
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const session = { session_id: "example", session_directory: home };
+  const client = new BridgeClient(env);
+  const run = await client.request("old", "run_turn", {
+    ...turnPayload("example", [userMessage("old history")]), ...session, workspace_directory: home,
+  });
+  const original = await readFile(run.session_file, "utf8");
+  const restored = original.replace("old history", "restored history");
+  await client.request("restore", "import_session_jsonl", { ...session, jsonl: restored });
+  await client.close();
+  // The suffix of a different conversation ID must never match this one.
+  await writeFile(join(home, "2099-01-01T00-00-00-000Z_other_example.jsonl"), original);
+  const restarted = new BridgeClient(env);
+  const output = join(home, "backup.jsonl");
+  const cold = await restarted.request("cold", "export_session_jsonl", { ...session, output_path: output });
+  assert.equal(cold.exported_path, output);
+  assert.equal(cold.temporary, false);
+  assert.match(await readFile(output, "utf8"), /restored history/);
+  assert.equal(await readFile(run.session_file, "utf8"), original);
+  const missing = await restarted.request("missing", "export_session_jsonl", { ...session, session_id: "missing" });
+  assert.equal(missing.has_transcript, false);
+  await assert.rejects(restarted.request("broken", "import_session_jsonl", {
+    ...session, jsonl: `${restored}\n{broken`,
+  }), /invalid.*line/i);
+  await assert.rejects(restarted.request("disconnected", "import_session_jsonl", {
+    ...session, jsonl: `${restored}\n{"type":"custom","id":"new","parentId":"missing"}`,
+  }), /invalid.*line/i);
+  const continued = await restarted.request("resume", "run_turn", {
+    ...turnPayload("example", [userMessage("more")]), ...session, workspace_directory: home,
+  });
+  assert.match(await readFile(continued.session_file, "utf8"), /restored history/);
+  assert.doesNotMatch(await readFile(continued.session_file, "utf8"), /old history/);
 });
 
 test("uses Pi Coding Agent native tool schemas and platform runtime sets", async (t) => {
