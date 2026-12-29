@@ -93,6 +93,7 @@ import {
 } from "./debug.js";
 import { reserveProtocolStdout, writeProtocolFrame } from "./protocol-output.js";
 import { OperationRecovery } from "./operation-recovery.js";
+import { repairResponsesInput } from "./responses-recovery.js";
 import { shutdownExtensionDependencyInstalls } from "./extension-dependencies.js";
 import { errorMessageWithCause, fetchAttemptContext, type FetchAttemptTracker } from "./network.js";
 import { BridgeCredentialStore, clearSharedCredential, replaceSharedCredential } from "./credentials.js";
@@ -441,19 +442,25 @@ function diagnosticProvider(provider: Provider): Provider {
   };
 }
 
-// Apply at the provider boundary so AgentSession turns, retries, compaction,
-// and one-shot requests all use the configured body field.
-function serviceTierProvider(provider: Provider, config: ModelConfig): Provider {
+// Apply after Pi's history conversion and extension hooks, for turns, retries,
+// compaction and one-shot requests alike. Do not edit the session projection.
+function requestBodyProvider(provider: Provider, config: ModelConfig): Provider {
   const serviceTier = config.service_tier;
-  if (!serviceTier) return provider;
   const wrap = (call: ProviderStreams["streamSimple"]): ProviderStreams["streamSimple"] =>
-    (model, context, options) => call(model, context, {
-      ...options,
-      onPayload: async (payload, requestModel) => {
-        const transformed = await options?.onPayload?.(payload, requestModel);
-        return { ...asObject(transformed ?? payload), service_tier: serviceTier };
-      },
-    });
+    (model, context, options) => {
+      const responses = model.api === "openai-responses" || model.api === "openai-codex-responses" ||
+        model.api === "azure-openai-responses";
+      if (!serviceTier && !responses) return call(model, context, options);
+      return call(model, context, {
+        ...options,
+        onPayload: async (payload, requestModel) => {
+          const transformed = await options?.onPayload?.(payload, requestModel);
+          const body = asObject(transformed ?? payload);
+          const prepared = responses ? repairResponsesInput(body) : body;
+          return serviceTier ? { ...prepared, service_tier: serviceTier } : prepared;
+        },
+      });
+    };
   return {
     ...provider,
     stream: wrap(provider.stream.bind(provider)) as Provider["stream"],
@@ -787,7 +794,7 @@ function buildModels(config: ModelConfig): {
       config.thinking_level_map,
     );
     const servingProvider = diagnosticProvider(
-      serviceTierProvider(providerServingModel(provider, model), config),
+      requestBodyProvider(providerServingModel(provider, model), config),
     );
     models.setProvider(servingProvider);
     return { models, model, provider: servingProvider, credentialStore, compatibilityFallbackState };
@@ -800,7 +807,7 @@ function buildModels(config: ModelConfig): {
   );
   bridgeDebug("build_models_path", { path: "custom", pi_api: config.pi_api });
   const headers = config.custom_headers ?? {};
-  const provider = diagnosticProvider(serviceTierProvider(createProvider({
+  const provider = diagnosticProvider(requestBodyProvider(createProvider({
     id: config.pi_provider_id,
     name: config.pi_provider_id,
     baseUrl: config.base_url,

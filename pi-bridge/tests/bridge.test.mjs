@@ -2433,7 +2433,12 @@ test("service tier reaches Chat Completions bodies and is omitted when blank", a
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const client = new BridgeClient();
+  const sessionDirectory = await mkdtemp(join(tmpdir(), "aether-service-tier-"));
+  const client = new BridgeClient({ HOME: sessionDirectory, USERPROFILE: sessionDirectory });
+  t.after(async () => {
+    await client.close();
+    await rm(sessionDirectory, { recursive: true, force: true });
+  });
   for (const tier of [undefined, "  ", " fast ", "ultrafast", "priority"]) {
     const result = await client.request(`tier-${tier}`, "complete_once", {
       model_config: {
@@ -2448,8 +2453,6 @@ test("service tier reaches Chat Completions bodies and is omitted when blank", a
     assert.equal(bodies.at(-1).service_tier, tier?.trim() || undefined);
     if (!tier?.trim()) assert.equal(Object.hasOwn(bodies.at(-1), "service_tier"), false);
   }
-  const sessionDirectory = await mkdtemp(join(tmpdir(), "aether-service-tier-"));
-  t.after(() => rm(sessionDirectory, { recursive: true, force: true }));
   await client.request("tier-agent", "run_turn", {
     ...turnPayload("tier-session", [userMessage("hello")], {
       provider_type: "openai_compatible", provider_config_id: "tier-test",
@@ -2963,6 +2966,44 @@ test("routes built-in models on a default base URL to the matching provider endp
     requestedPaths.map((path) => path.split("?")[0]),
     cases.map((testCase) => testCase[3]),
   );
+});
+
+test("Responses recovery keeps paired results and never sends an orphan after interruption", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "aether-interrupted-responses-"));
+  const api = await createOpenAIResponsesServer();
+  const client = new BridgeClient({ HOME: home, USERPROFILE: home });
+  t.after(async () => {
+    await client.close();
+    await api.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const config = openAIResponsesModelConfig(api.baseUrl);
+  const assistant = (id, stopReason) => ({ role: "assistant", provider_payload: {
+    role: "assistant", provider: "openai", api: "openai-responses", model: config.model_id,
+    content: [{ type: "toolCall", id, name: "write", arguments: { path: "example" } }],
+    timestamp: 1000, stopReason,
+  } });
+  const result = (id, text) => ({ role: "toolResult", tool_call_id: id, tool_name: "write", text });
+  const sessionId = "repair-interrupted";
+  const run = (id, messages) => client.request(id, "run_turn", {
+    ...turnPayload(sessionId, messages, config), workspace_directory: home, session_directory: home,
+  }, 20_000);
+  await run("repair-1", [
+    userMessage("write once"), assistant("call_done|fc_done", "toolUse"),
+    result("call_done|fc_done", "saved"), result("call_done|fc_done", "duplicate"),
+    assistant("call_aborted|fc_aborted", "aborted"), result("call_aborted|fc_aborted", "sensitive orphan"),
+    userMessage("continue"),
+  ]);
+  await run("repair-2", [userMessage("continue again")]);
+  assert.equal(api.requests.length, 2);
+  for (const { body } of api.requests) {
+    const outputs = body.input.filter(item => item.type === "function_call_output");
+    assert.deepEqual(outputs.map(item => item.call_id), ["call_done"]);
+    assert.match(JSON.stringify(outputs), /saved/);
+    assert.doesNotMatch(JSON.stringify(body.input), /sensitive orphan|duplicate/);
+    assert.equal(body.input.filter(item => item.type === "function_call").length, 1);
+  }
+  assert.equal(client.events.some(frame => frame.event === "tool_call_start"), false);
 });
 
 test("omits explicit cache mode for custom OpenAI Responses endpoints", async (t) => {
