@@ -24,23 +24,65 @@ async function readGeneration(directory: string, id: string): Promise<string | u
   }
 }
 
-// null means explicitly deleted; undefined means no history was ever found.
-export async function latestSessionFile(directory: string, id: string): Promise<string | null | undefined> {
+// null is an explicit deletion. Only undefined (no index) permits legacy lookup.
+async function indexedSessionFile(directory: string, id: string): Promise<string | null | undefined> {
   const generation = await readGeneration(directory, id);
-  if (generation !== undefined) {
-    const file = generationFile(directory, id, generation);
-    // Never silently resume an older branch when the committed file is damaged.
-    try {
-      if (!(await fs.lstat(file)).isFile()) throw new Error("Invalid current Pi session file.");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      const marker = await fs.stat(`${file}.deleted`).catch(() => undefined);
-      if (marker?.isFile()) return null;
-      throw new Error("Current Pi session file is missing.");
-    }
-    return file;
+  if (generation === undefined) return undefined;
+  const file = generationFile(directory, id, generation);
+  try {
+    if (!(await fs.lstat(file)).isFile()) throw new Error("Invalid current Pi session file.");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const marker = await fs.stat(`${file}.deleted`).catch(() => undefined);
+    if (marker?.isFile()) return null;
+    throw new Error("Current Pi session file is missing.");
   }
-  return latestLegacyFile(directory, id);
+  return file;
+}
+
+// Mobile metadata is written separately from the restore pointer. Even a valid
+// JSONL header can refer to a retired generation of the same conversation.
+export async function latestSessionFile(
+  directory: string,
+  id: string,
+  { hint, forDeletion = false }: { hint?: string; forDeletion?: boolean } = {},
+): Promise<string | null | undefined> {
+  const indexed = await indexedSessionFile(directory, id);
+  if (indexed !== undefined) return indexed;
+  if (hint) {
+    const file = path.resolve(hint);
+    const parent = path.dirname(file);
+    if (parent !== path.resolve(directory)) {
+      const relocated = await indexedSessionFile(parent, id);
+      if (relocated !== undefined) return relocated;
+    }
+    // A restore file without a published pointer may be an interrupted import.
+    if (path.basename(file).startsWith("restore-")) throw new Error("Missing current Pi session version.");
+    if (await validLegacyHint(file, id)) return file;
+  }
+  // Never guess a destructive target from timestamps or a missing legacy path.
+  return forDeletion ? undefined : latestLegacyFile(directory, id);
+}
+
+async function validLegacyHint(file: string, id: string): Promise<boolean> {
+  try {
+    if (!(await fs.lstat(file)).isFile()) throw new Error("Invalid Pi session file.");
+    // SessionManager.open initializes missing/empty files with a different ID.
+    // Check only the header before allowing it to open or migrate a legacy file.
+    const handle = await fs.open(file, "r");
+    try {
+      for await (const header of handle.readLines()) {
+        validateTranscript(header, id);
+        return true;
+      }
+      throw new Error("Empty Pi session file.");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 // Compare ISO and epoch names as instants only for pre-index conversations.

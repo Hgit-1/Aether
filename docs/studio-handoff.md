@@ -13,10 +13,12 @@
 
 - 已复现并修复时间回拨误选旧版本、单条损坏回执掩盖其他中断。新导入通过 `.aether-current` 原子切换版本；无索引的旧记录仍按时间查找。损坏回执隔离为 `.corrupt`，桥接事件 `operation_journal_warning` 仅提供计数。`npm run check`、`npm run build` 和 7 项隔离测试通过（`cold backups|old recovery commands|imports validated Pi JSONL|bridge restart accepts|retry and edit fork|Responses recovery|pins Android project`）。尚未完成双端安装。
 
+- 已修复双端数据库中的旧 `session_file` 绕过恢复索引的问题。重启续聊、导航、冷导出和冷删除优先采用已提交版本；无索引的旧会话只在文件路径和头部 ID 匹配时允许删除，不推测删除目标。隔离目录中 `tsc --noEmit` 通过，`--listFilesOnly` 确认覆盖仓库全部 14 个桥接源文件及 `packages/extension-api/src/index.ts`。旧路径三项回归已通过；后续补测目录迁移后的跨进程导出、删除与无索引误删保护等 5 项通过。以上为 Node 桥接验证，不替代双端安装。
+
 ## 待办（每轮选一项，按证据调整）
 
 1. Android 跨存储恢复还不是原子操作。检查技能目录、扩展、Pi 记录、设置、Room 的失败回滚及并发开聊；用故障注入覆盖部分写入，注意空间不足。iOS 有回滚但需验证回滚失败时的状态。
-2. 检查显式传入的旧 `session_file` 与当前索引不一致时的恢复流程。设计旧版本和隔离回执的保留策略；不要直接删用户历史。双端可将 `operation_journal_warning` 接入诊断页面。在隔离环境验证大批量备份性能与中断后的临时文件清理。对无有效工具结果的中断不要自动再执行操作；勿用真实聊天作夹具。
+2. 设计旧版本和隔离回执的保留策略；不要直接删用户历史。双端可将 `operation_journal_warning` 接入诊断页面。在隔离环境验证大批量备份性能与中断后的临时文件清理。对无有效工具结果的中断不要自动再执行操作；勿用真实聊天作夹具。
 3. 检查 Android 和 iOS 聊天滚动、输入状态、工作区可访问性。优先有复现步骤和自动化验证的改动。
 
 ## 验收

@@ -1862,6 +1862,120 @@ test("cold backups find restored history rather than stale or similarly named se
   assert.doesNotMatch(transcript, /old history|restored history/);
 });
 
+// Android and iOS persist session_file separately from the bridge's restore index.
+// Leave the old file intact, with a valid header, to simulate a stale database row.
+async function restoredMobileSession(t) {
+  const home = await mkdtemp(join(tmpdir(), "aether-stale-path-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { HOME: home, USERPROFILE: home, PI_OFFLINE: "1" };
+  const seed = new BridgeClient(env);
+  const id = "mobile_session";
+  const turn = (text) => ({ ...turnPayload(id, [userMessage(text)]), workspace_directory: home });
+  const old = await seed.request("seed", "run_turn", turn("retired history"));
+  const original = await readFile(old.session_file, "utf8");
+  const current = await seed.request("import", "import_session_jsonl", {
+    session_id: id, jsonl: original.replace("retired history", "committed history"),
+  });
+  await seed.closeInputAndWait();
+  const stale = { session_id: id, session_file: old.session_file };
+  return { env, turn, original, stale, current: current.session_file };
+}
+
+test("stale mobile paths cannot redirect a restarted turn or navigation to retired history", async (t) => {
+  const { env, turn, original, stale, current } = await restoredMobileSession(t);
+  const android = new BridgeClient(env);
+  const resumed = await android.request("resume", "run_turn", {
+    ...turn("continued after restore"), ...stale, platform: "android",
+  });
+  assert.equal(resumed.session_file, current);
+  assert.match(await readFile(current, "utf8"), /committed history/);
+  assert.match(await readFile(current, "utf8"), /continued after restore/);
+  await android.closeInputAndWait();
+  const ios = new BridgeClient(env);
+  const navigated = await ios.request("navigate", "navigate_session", {
+    ...stale, platform: "ios", workspace_directory: env.HOME,
+    entry_id: resumed.session_leaf_id, model_config: fauxConfig(),
+  });
+  assert.equal(navigated.session_file, current);
+  assert.equal(navigated.session_leaf_id, resumed.session_leaf_id);
+  assert.equal(await readFile(stale.session_file, "utf8"), original);
+});
+
+test("stale mobile paths cannot redirect cold deletion or resurrect a deleted restore", async (t) => {
+  const { env, turn, original, stale, current } = await restoredMobileSession(t);
+  const client = new BridgeClient(env);
+  const remove = { ...stale, delete_file: true };
+  const deleted = await client.request("delete", "close_session", remove);
+  assert.equal(deleted.session_file, current);
+  assert.equal(deleted.deleted, true);
+  await assert.rejects(readFile(current), { code: "ENOENT" });
+  assert.equal((await client.request("repeat", "close_session", remove)).deleted, false);
+  assert.equal((await client.request("backup", "export_session_jsonl", stale)).has_transcript, false);
+  await client.closeInputAndWait();
+  const restarted = new BridgeClient(env);
+  const fresh = await restarted.request("fresh", "run_turn", { ...turn("fresh history"), ...stale, platform: "ios" });
+  assert.equal(fresh.session_id, stale.session_id);
+  assert.notEqual(fresh.session_file, stale.session_file);
+  const text = await readFile(fresh.session_file, "utf8");
+  assert.match(text, /fresh history/);
+  assert.doesNotMatch(text, /retired history|committed history/);
+  assert.equal(await readFile(stale.session_file, "utf8"), original);
+});
+
+test("cold export and deletion honor the restore index beside a relocated mobile path", async (t) => {
+  const { env, original, stale, current } = await restoredMobileSession(t);
+  const relocated = { ...stale, session_directory: join(env.HOME, "empty-session-dir") };
+  const reader = new BridgeClient(env);
+  const output = join(env.HOME, "cold.jsonl");
+  await reader.request("backup", "export_session_jsonl", { ...relocated, output_path: output });
+  const history = await readFile(output, "utf8");
+  assert.match(history, /committed history/);
+  assert.doesNotMatch(history, /retired history/);
+  await reader.closeInputAndWait();
+  const remover = new BridgeClient(env);
+  const removed = await remover.request("remove", "close_session", { ...relocated, delete_file: true });
+  assert.equal(removed.session_file, current);
+  assert.equal(removed.deleted, true);
+  await remover.closeInputAndWait();
+  const restarted = new BridgeClient(env);
+  assert.equal((await restarted.request("verify", "export_session_jsonl", relocated)).has_transcript, false);
+  assert.equal(await readFile(stale.session_file, "utf8"), original);
+});
+
+test("cold deletion without an index never guesses a target or deletes mismatched legacy history", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "aether-legacy-delete-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const client = new BridgeClient({ HOME: home, USERPROFILE: home, PI_OFFLINE: "1" });
+  const session = { session_directory: home, session_id: "legacy", delete_file: true };
+  const candidate = join(home, "2026-12-29T12-00-00-000Z_legacy.jsonl");
+  const original = JSON.stringify({ type: "session", id: "legacy" }) + "\n";
+  await writeFile(candidate, original);
+  assert.equal((await client.request("no-path", "close_session", session)).deleted, false);
+  assert.equal((await client.request("missing-path", "close_session", {
+    ...session, session_file: join(home, "missing_legacy.jsonl"),
+  })).deleted, false);
+  assert.equal(await readFile(candidate, "utf8"), original);
+  const wrong = join(home, "other_legacy.jsonl");
+  const unrelated = JSON.stringify({ type: "session", id: "other" }) + "\n";
+  await writeFile(wrong, unrelated);
+  await assert.rejects(client.request("wrong-id", "close_session", { ...session, session_file: wrong }),
+    /header\/session id mismatch/i);
+  assert.equal(await readFile(wrong, "utf8"), unrelated);
+  assert.equal((await client.request("exact", "close_session", { ...session, session_file: candidate })).deleted, true);
+  await assert.rejects(readFile(candidate), { code: "ENOENT" });
+});
+
+test("stale mobile paths do not mask a missing committed transcript", async (t) => {
+  const { env, turn, original, stale, current } = await restoredMobileSession(t);
+  await rm(current); // No deletion marker: this is damage, not an intentional delete.
+  const client = new BridgeClient(env);
+  await assert.rejects(client.request("resume", "run_turn", { ...turn("do not append"), ...stale }),
+    /current Pi session file is missing/i);
+  await assert.rejects(client.request("delete", "close_session", { ...stale, delete_file: true }),
+    /current Pi session file is missing/i);
+  assert.equal(await readFile(stale.session_file, "utf8"), original);
+});
+
 test("uses Pi Coding Agent native tool schemas and platform runtime sets", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "aether-native-tools-"));
   const workspace = join(home, "alpine-workspace");

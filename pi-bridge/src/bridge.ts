@@ -1892,30 +1892,23 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
+function sessionDirectoryFor(payload: JsonObject): string {
+  return asString(payload.session_directory).trim() || path.join(os.homedir(), ".aether", "agent-sessions");
+}
+
 async function createSessionManager(
   sessionId: string,
   cwd: string,
   payload: JsonObject,
 ): Promise<{ manager: SessionManager; existed: boolean }> {
-  const explicitFile = asString(payload.session_file).trim();
-  if (explicitFile) {
-    return {
-      manager: SessionManager.open(explicitFile, path.dirname(path.resolve(explicitFile)), cwd),
-      existed: true,
-    };
-  }
-  const sessionDirectory = asString(
-    payload.session_directory,
-    path.join(os.homedir(), ".aether", "agent-sessions"),
-  );
-  await fs.mkdir(sessionDirectory, { recursive: true });
-  const existing = await latestSessionFile(sessionDirectory, sessionId);
+  const sessionDirectory = sessionDirectoryFor(payload);
+  const existing = await latestSessionFile(sessionDirectory, sessionId, { hint: asString(payload.session_file).trim() });
   if (existing) {
-    return {
-      manager: SessionManager.open(existing, sessionDirectory, cwd),
-      existed: true,
-    };
+    const manager = SessionManager.open(existing, path.dirname(path.resolve(existing)), cwd);
+    if (manager.getSessionId() !== sessionId) throw new Error("Pi JSONL header/session id mismatch.");
+    return { manager, existed: true };
   }
+  await fs.mkdir(sessionDirectory, { recursive: true });
   const manager = SessionManager.create(cwd, sessionDirectory, { id: sessionId });
   if (existing === null) {
     // A new conversation reusing a deleted ID must never inherit an older generation.
@@ -2565,11 +2558,10 @@ async function exportNativeAgentSession(payload: JsonObject): Promise<JsonObject
   }
   // A restart evicts live agents. Read the current branch without starting a
   // model, installing extensions, or returning the abandoned branches on disk.
-  const directory = asString(payload.session_directory, path.join(os.homedir(), ".aether", "agent-sessions"));
-  const file = await latestSessionFile(directory, id);
+  const file = await latestSessionFile(sessionDirectoryFor(payload), id, { hint: asString(payload.session_file).trim() });
   if (!file) return { session_id: id, has_transcript: false, exported_path: "" };
   validateTranscript(await fs.readFile(file, "utf8"), id);
-  const manager = SessionManager.open(file, directory);
+  const manager = SessionManager.open(file, path.dirname(path.resolve(file)));
   const entries = [manager.getHeader(), ...manager.getBranch()];
   const exported = path.resolve(outputPath);
   await fs.mkdir(path.dirname(exported), { recursive: true });
@@ -2583,11 +2575,7 @@ async function importNativeAgentSession(payload: JsonObject): Promise<JsonObject
   if (!sessionId || !jsonl.trim()) throw new Error("session_id and jsonl are required.");
   const active = agentSessions.get(sessionId);
   if (active && !active.session.isIdle) throw new Error("Cannot restore a running Pi session.");
-  const sessionDirectory = asString(
-    payload.session_directory,
-    path.join(os.homedir(), ".aether", "agent-sessions"),
-  );
-  const target = await persistImportedTranscript(sessionDirectory, sessionId, jsonl);
+  const target = await persistImportedTranscript(sessionDirectoryFor(payload), sessionId, jsonl);
   await closeNativeAgentSession(sessionId);
   return { imported: true, session_id: sessionId, session_file: target };
 }
@@ -2666,10 +2654,7 @@ async function runNativeAgentPrompt(
 }
 
 function recoveryForPayload(payload: JsonObject, sessionId: string): OperationRecovery {
-  return OperationRecovery.forSession(
-    asString(payload.session_directory, path.join(os.homedir(), ".aether", "agent-sessions")),
-    sessionId,
-  );
+  return OperationRecovery.forSession(sessionDirectoryFor(payload), sessionId);
 }
 
 function wasLegacyRecoveryCommand(message: string): boolean {
@@ -2986,12 +2971,15 @@ async function closeAgentSessionRequest(payload: JsonObject): Promise<JsonObject
   const sessionId = asString(payload.session_id).trim();
   if (!sessionId) throw new Error("session_id is required to close a Pi AgentSession.");
   const state = agentSessions.get(sessionId);
-  const sessionFile = state?.session.sessionFile ?? asString(payload.session_file).trim();
+  const hint = asString(payload.session_file).trim();
+  const remove = asBoolean(payload.delete_file, false);
+  // Pin live deletion to the open file before teardown. A cold delete has only
+  // database metadata, so resolve the committed generation just as on resume.
+  const sessionFile = state?.session.sessionFile ?? (remove
+    ? await latestSessionFile(sessionDirectoryFor(payload), sessionId, { hint, forDeletion: true }) ?? ""
+    : hint);
   const closed = await closeNativeAgentSession(sessionId);
-  let deleted = false;
-  if (asBoolean(payload.delete_file, false) && sessionFile) {
-    deleted = await deleteSessionFile(sessionFile, sessionId);
-  }
+  const deleted = remove && !!sessionFile && await deleteSessionFile(sessionFile, sessionId);
   return { closed, deleted, session_file: sessionFile };
 }
 
