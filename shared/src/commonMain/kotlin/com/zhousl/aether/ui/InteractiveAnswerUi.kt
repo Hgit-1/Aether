@@ -80,7 +80,12 @@ internal class AnswerState(initial: AnswerSpec) {
             else control.clamp(inputs[previous.controls.indexOfFirst { it.id == control.id }.coerceAtLeast(0)])
         }.toDoubleArray()
         checked = checked.filterTo(linkedSetOf()) { it in next.checklist.indices }
-        answers = answers.filterKeys { it in next.cards.indices }
+        answers = answers.filter { (index, answer) ->
+            val oldCard = previous.cards.getOrNull(index)
+            val newCard = next.cards.getOrNull(index)
+            newCard != null && oldCard == newCard &&
+                (if (newCard.choices.isEmpty()) answer == -1 else answer in newCard.choices.indices)
+        }
         card = card.coerceIn(0, (next.cards.size - 1).coerceAtLeast(0))
         node = node.coerceIn(0, (next.nodes.size - 1).coerceAtLeast(0))
         hidden = hidden.filterTo(linkedSetOf()) { next.plot?.series?.indices?.contains(it) == true }
@@ -103,6 +108,28 @@ internal class AnswerState(initial: AnswerSpec) {
     fun toggleStep(index: Int) {
         if (index !in spec.steps.indices) return
         stepsDone = if (index in stepsDone) stepsDone - index else stepsDone + index
+    }
+    val quizTotal: Int get() = spec.cards.count { it.choices.isNotEmpty() }
+    fun quizScore(): Int = spec.cards.withIndex().count { (index, card) ->
+        card.choices.isNotEmpty() && answers[index] == card.answer
+    }
+    fun answerCard(index: Int, choice: Int) {
+        if (index !in spec.cards.indices) return
+        val card = spec.cards[index]
+        if (card.choices.isEmpty() || choice !in card.choices.indices) return
+        if (index in answers) return
+        answers = answers + (index to choice)
+    }
+    fun toggleFlashcard(index: Int) {
+        if (index !in spec.cards.indices || spec.cards[index].choices.isNotEmpty()) return
+        answers = if (index in answers) answers - index else answers + (index to -1)
+    }
+    fun retryCard(index: Int) {
+        if (index in spec.cards.indices && spec.cards[index].choices.isNotEmpty()) answers = answers - index
+    }
+    fun resetDeck() {
+        answers = emptyMap()
+        card = 0
     }
     fun sortBy(column: Int) {
         if (column !in (spec.table?.columns?.indices ?: IntRange.EMPTY)) return
@@ -168,9 +195,23 @@ internal class AnswerState(initial: AnswerSpec) {
         spec.carousel.getOrNull(carousel)?.let { c -> appendLine("${c.title}: ${c.body}") }
         spec.nodes.getOrNull(node)?.let { appendLine("${it.label}: ${it.detail}") }
         spec.checklist.forEachIndexed { i, label -> appendLine("- [${if (i in checked) "x" else " "}] $label") }
-        spec.cards.getOrNull(card)?.let { c ->
-            appendLine(c.question)
-            answers[card]?.let { appendLine(c.choices.getOrNull(it) ?: c.explanation) }
+        spec.cards.forEachIndexed { index, cardItem ->
+            appendLine("${index + 1}. ${cardItem.question}")
+            val chosen = answers[index]
+            when {
+                cardItem.choices.isEmpty() -> if (chosen != null && cardItem.explanation.isNotBlank()) {
+                    appendLine(cardItem.explanation)
+                }
+                chosen == null -> appendLine("—")
+                else -> {
+                    val label = cardItem.choices.getOrNull(chosen).orEmpty()
+                    appendLine("$label ${if (chosen == cardItem.answer) "✓" else "✗"}")
+                    if (chosen != cardItem.answer) {
+                        cardItem.choices.getOrNull(cardItem.answer ?: -1)?.let { appendLine("✓ $it") }
+                    }
+                    if (cardItem.explanation.isNotBlank()) appendLine(cardItem.explanation)
+                }
+            }
         }
     }.trimEnd()
 }
@@ -410,43 +451,127 @@ private fun InteractiveTable(state: AnswerState, table: AnswerTable) {
 @Composable
 private fun AnswerPractice(state: AnswerState) {
     val cards = state.spec.cards
-    val index = state.card
+    val index = state.card.coerceIn(0, cards.lastIndex)
     val card = cards[index]
-    val answer = state.answers[index]
-    Text("${index + 1} / ${cards.size}", style = MaterialTheme.typography.labelMedium, color = AetherOnSurfaceVariant)
-    Text(card.question, fontWeight = FontWeight.SemiBold, color = AetherOnSurface)
-    card.choices.forEachIndexed { i, choice ->
-        val tint = when {
-            answer == null -> AetherOnSurface
-            i == card.answer -> AetherPrimary
-            i == answer -> MaterialTheme.colorScheme.error
-            else -> AetherOnSurfaceVariant
+    val selected = state.answers[index]
+    val isFlashcard = card.choices.isEmpty()
+    val revealed = isFlashcard && selected != null
+    val ink = AetherOnSurface
+    val meta = AetherOnSurfaceVariant
+    val success = AetherPrimary
+    val error = MaterialTheme.colorScheme.error
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AetherSurfaceHigh)
+            .border(1.dp, ink.copy(alpha = .09f), RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${index + 1} / ${cards.size}", style = MaterialTheme.typography.labelMedium, color = meta)
+            Spacer(Modifier.weight(1f))
+            if (state.quizTotal > 0) {
+                Text(
+                    stringResource(Res.string.visual_card_score, state.quizScore(), state.quizTotal),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = meta,
+                )
+            }
         }
-        Surface(onClick = { state.answers = state.answers + (index to i) }, modifier = Modifier.fillMaxWidth(),
-            color = tint.copy(alpha = .06f), shape = RoundedCornerShape(12.dp)) {
-            Text((if (answer != null && i == card.answer) "✓ " else if (answer == i) "× " else "") + choice,
-                Modifier.padding(12.dp), color = tint)
+        LinearProgressIndicator(
+            progress = { state.answers.size.toFloat() / cards.size },
+            modifier = Modifier.fillMaxWidth(),
+            color = AetherPrimary,
+        )
+        Text(card.question, color = ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        if (isFlashcard) {
+            if (revealed) {
+                HorizontalDivider(color = ink.copy(alpha = .08f))
+                if (card.explanation.isNotBlank()) {
+                    Text(stringResource(Res.string.visual_explanation), color = meta, style = MaterialTheme.typography.labelMedium)
+                    Text(card.explanation, color = ink, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        } else {
+            card.choices.forEachIndexed { choiceIndex, choice ->
+                val answered = selected != null
+                val correctChoice = choiceIndex == card.answer
+                val chosen = selected == choiceIndex
+                val tint = when {
+                    !answered -> ink
+                    correctChoice -> success
+                    chosen -> error
+                    else -> meta
+                }
+                val background = when {
+                    answered && correctChoice -> tint.copy(alpha = .10f)
+                    answered && chosen -> tint.copy(alpha = .08f)
+                    else -> AetherSurface
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .then(if (!answered) Modifier.clickable(role = Role.Button) {
+                            state.answerCard(index, choiceIndex)
+                        } else Modifier),
+                    color = background,
+                    border = BorderStroke(
+                        1.dp,
+                        if (answered && (correctChoice || chosen)) tint.copy(alpha = .35f) else ink.copy(alpha = .10f),
+                    ),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(choice, Modifier.weight(1f), color = tint, style = MaterialTheme.typography.bodyMedium)
+                        if (answered && correctChoice) {
+                            Icon(Icons.Rounded.Check, stringResource(Res.string.visual_correct),
+                                Modifier.size(17.dp), tint = tint)
+                        } else if (answered && chosen) {
+                            Icon(Icons.Rounded.Close, stringResource(Res.string.visual_incorrect),
+                                Modifier.size(17.dp), tint = tint)
+                        }
+                    }
+                }
+            }
+            if (selected != null) {
+                val isCorrect = selected == card.answer
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(if (isCorrect) Icons.Rounded.Check else Icons.Rounded.Close, null,
+                        Modifier.size(16.dp), tint = if (isCorrect) success else error)
+                    Text(stringResource(if (isCorrect) Res.string.visual_correct else Res.string.visual_incorrect),
+                        color = if (isCorrect) success else error, style = MaterialTheme.typography.labelLarge)
+                }
+                if (card.explanation.isNotBlank()) {
+                    Text(stringResource(Res.string.visual_explanation), color = meta, style = MaterialTheme.typography.labelMedium)
+                    Text(card.explanation, color = ink, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
-    }
-    if (answer != null) Text(card.explanation, color = AetherOnSurface, style = MaterialTheme.typography.bodyMedium)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(enabled = index > 0, onClick = { state.card-- }) {
-            Icon(Icons.Rounded.ChevronLeft, stringResource(Res.string.common_back))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(enabled = index > 0, onClick = { state.card = (index - 1).coerceAtLeast(0) }) {
+                Icon(Icons.Rounded.ChevronLeft, stringResource(Res.string.common_back))
+            }
+            Spacer(Modifier.weight(1f))
+            if (isFlashcard) {
+                TextButton(onClick = { state.toggleFlashcard(index) }) {
+                    Text(stringResource(if (revealed) Res.string.visual_hide_answer else Res.string.visual_flip))
+                }
+            } else if (selected != null) {
+                TextButton(onClick = { state.retryCard(index) }) {
+                    Text(stringResource(Res.string.visual_retry))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(enabled = index < cards.lastIndex, onClick = { state.card = (index + 1).coerceAtMost(cards.lastIndex) }) {
+                Icon(Icons.Rounded.ChevronRight, stringResource(Res.string.visual_next))
+            }
         }
-        Spacer(Modifier.weight(1f))
-        if (card.choices.isEmpty()) TextButton(onClick = {
-            state.answers = if (answer == null) state.answers + (index to -1) else state.answers - index
-        }) { Text(stringResource(Res.string.visual_flip)) }
-        else if (answer != null) TextButton(onClick = { state.answers = state.answers - index }) {
-            Text(stringResource(Res.string.visual_retry))
-        }
-        Spacer(Modifier.weight(1f))
-        IconButton(enabled = index < cards.lastIndex, onClick = { state.card++ }) {
-            Icon(Icons.Rounded.ChevronRight, stringResource(Res.string.visual_next))
+        if (state.answers.size == cards.size) {
+            TextButton(onClick = state::resetDeck, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text(stringResource(Res.string.visual_restart_cards))
+            }
         }
     }
 }
-
 
 internal fun formatAnswerTimer(millis: Long): String {
     val seconds = millis.coerceAtLeast(0L) / 1000L

@@ -33,6 +33,7 @@
 4. **表单与计算**：「生成分账工具。输入账单和服务费、增减人数，逐人勾选是否参加，显示每人金额和尾差。无需提交。」
 5. **分步练习**：「给我 3 道电路题，每次一题。先让我点选，再显示电流方向和解析；最后只复习错题。」
 6. **渐进揭示**：「先给一张结论卡，下面可切换按价格或时间比较；把计算过程、假设和来源折叠起来。」
+7. **卡片练习**：「用 aether-ui 做三张学习卡片：两道带解析的选择题，一张翻转卡。显示答对数和完成进度。」
 
 这些例子描述目标体验；生成布局、控件和导出能力不是固定菜单。检验时分别记录有无交互、是否仅展示代码、能否脱离额外模型调用完成本地操作。
 
@@ -49,10 +50,10 @@
 - **触发与模型提示。** Android `PiAgentPrompt.kt` 与 iOS `SharedPiAgentInstructions.kt` 都加入 `InteractiveAnswerInstructions`。模型在需要交互时输出 ```` ```aether-ui ```` JSON 围栏，并继续输出正常文字解释；`@Visualize` 之类的请求也会触发它。不支持该格式的模型或无效块自然退回普通代码围栏，不破坏答案。
 - **结构校验与安全计算。** `InteractiveAnswer.kt` 限制对象为 24 KB、嵌套深度约 12 层；最多 6 个控件、6 个指标、4 条数据系列、120 点、40 行表格和 20 个图解节点。`AnswerExpression.kt` 只解释声明的输入、常量 `pi`、基础运算符和有限的数学函数，不使用 `eval`，不执行 JavaScript，不调用工具、文件、网络或宿主桥。`plot` 的 `x` 与 `time` 变量只在对应上下文中开放。
 - **在回答生成中提前可用。** `parsePartialAnswerSpec` 在流式生成时尝试闭合完整 JSON 前缀；一旦控件和结果区合法就显示。`AnswerState` 按「回答作用域 + widget id」保留状态：用户已操作的输入在更多 JSON 或后续段落到达时不被重置，未操作输入仍可随模型补充默认值更新；最终消息与流式阶段使用同一响应组键。
-- **组件。** `InteractiveAnswerUi.kt` / `InteractivePlot.kt` 实现滑块、精确数字输入框、选项条、实时指标卡、折线与散点图、柱状图、饼图、数据表（点表头升降序）、节点关系图、清单、选择题和翻转卡片。另支持 ChatGPT 常见布局的通用等价物：标签页、折叠说明、卡片轮播、可勾选步骤、时间线、事实清单、星级评分和正计时/倒计时。图表支持系列隐藏、点按/图例读数、完整展开、重置、源码查看和「加入草稿」。`plot.animate` 可逐步揭示曲线；带 `time:[从,到]` 并在公式中使用 `t` 时按帧重算同一图（播放、暂停、单步、拖动、循环）；离屏、窗口失焦或减少动态效果时停止动画。
+- **组件。** `InteractiveAnswerUi.kt` / `InteractivePlot.kt` 实现滑块、精确数字输入框、选项条、实时指标卡、折线与散点图、柱状图、饼图、数据表（点表头升降序）、节点关系图、清单、选择题和翻转卡片。另支持 ChatGPT 常见布局的通用等价物：标签页、折叠说明、卡片轮播、可勾选步骤、时间线、事实清单、星级评分和正计时/倒计时。卡片组支持 `question/choices/answer/explanation` 选择题与 `front/back`（或 `question/explanation`）翻转卡，带进度条、答对数、错题重试、答案锁定、逐张切换和整套重新开始；卡片内容在流式更新中变化时只重置对应卡片的答案。图表支持系列隐藏、点按/图例读数、完整展开、重置、源码查看和「加入草稿」。`plot.animate` 可逐步揭示曲线；带 `time:[从,到]` 并在公式中使用 `t` 时按帧重算同一图（播放、暂停、单步、拖动、循环）；离屏、窗口失焦或减少动态效果时停止动画。
 - **画布联动。** `ConversationCanvas.kt` 的画布可在「编辑 / 预览 / 原文」间切换；预览里同样能运行 `aether-ui` 组件，编辑后的围栏可再次解析。当前参数、表格和结果可由组件写入聊天草稿，不会自动发送，也不等于让模型自动获知每次操作。
 - **双端接线。** Android `MarkdownParser.kt`、`MarkdownRenderer.kt`、`ConversationUi.kt`、`AetherApp.kt` 与 iOS `SharedMarkdownRenderer.kt`、`SharedConversationMessages.kt`、`IosComposeApp.kt` 都已接入围栏识别、作用域、画布和动作栏。普通 Markdown、代码、Mermaid、图片仍沿用原有路径并保持淡入效果。
-- **验证。** `InteractiveAnswerTest.kt`、`ConversationCanvasTest.kt`、`StreamingRevealTest.kt` 等 23 项独立 JVM 测试通过（Compose Desktop 依赖和资源桩，非完整 Android/iOS 构建）；覆盖表达式边界、非法脚本拒绝、分片状态保留、`t` 动画、表格排序、数字/选项控件、标签页/步骤/评分/计时器等专用布局、流式状态更新、画布撤销重做和目录解析。当前构建环境没有 Android SDK、Xcode 和安全的 CI 凭据，因此真机安装与视觉验收仍待完成。
+- **验证。** `InteractiveAnswerTest.kt`、`ConversationCanvasTest.kt`、`StreamingRevealTest.kt` 等 25 项独立 JVM 测试通过（Compose Desktop 依赖和资源桩，非完整 Android/iOS 构建）；覆盖表达式边界、非法脚本拒绝、分片状态保留、`t` 动画、表格排序、数字/选项控件、卡片组答题锁定/计分/翻转/内容更新、标签页/步骤/评分/计时器等专用布局、流式状态更新、画布撤销重做和目录解析。当前构建环境没有 Android SDK、Xcode 和安全的 CI 凭据，因此真机安装与视觉验收仍待完成。
 
 ### 与 ChatGPT 仍有差距的部分
 

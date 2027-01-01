@@ -18,7 +18,7 @@ Fields (only id and title are required; include at least one content section; lo
 - tabs:[{label, text}] max 6; sections:[{title, text}] collapsible, max 8; carousel:[{title, body}] max 8.
 - steps:[{title, detail}] checkable, max 12; timeline:[{time, title, detail}] max 12; facts:[{label, value}] max 12.
 - rating: {label, max<=10, value}; timer: {label, seconds, countdown:true|false}.
-- checklist:[strings] max 24; cards:[{question, choices:[strings], answer, explanation}] (omit choices and answer for flashcards).
+- checklist:[strings] max 24; cards:[{question, choices:[strings], answer, explanation}] (omit choices and answer for flashcards; front/back accepted as aliases).
 - nodes:[{label, detail, x, y}] with 0..100 positions and edges:[[a,b]] for a tappable diagram.
 Math in expr: control ids, pi, + - * / ^ (), sin cos tan sqrt abs exp log (radians), x in plots, t only when animate is true.
 """
@@ -290,10 +290,20 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
     val checklist = root.strings("checklist", 24)
     val cards = root.list("cards", 16).map { entry ->
         val row = entry.jsonObject
-        val options = row.strings("choices", 8)
-        val correct = row["answer"]?.jsonPrimitive?.int
+        val options = if (row.containsKey("choices")) row.strings("choices", 8) else row.strings("options", 8)
+        val correct = row["answer"]?.jsonPrimitive?.int ?: row["correct"]?.jsonPrimitive?.int
         require(if (options.isEmpty()) correct == null else options.size >= 2 && correct != null && correct in options.indices)
-        AnswerCard(row.text("question", max = 480), options, correct, row.text("explanation", "", 1000))
+        val question = when {
+            row.containsKey("question") -> row.text("question", max = 480)
+            row.containsKey("front") -> row.text("front", max = 480)
+            else -> error("Missing card question")
+        }
+        val explanation = when {
+            row.containsKey("explanation") -> row.text("explanation", "", 1000)
+            row.containsKey("back") -> row.text("back", "", 1000)
+            else -> ""
+        }
+        AnswerCard(question, options, correct, explanation)
     }
     val nodes = root.list("nodes", 20).map { entry ->
         val row = entry.jsonObject

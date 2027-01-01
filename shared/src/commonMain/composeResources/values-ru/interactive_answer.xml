@@ -10,4 +10,10 @@
     <string name="visual_play">Воспроизвести</string>
     <string name="visual_pause">Пауза</string>
     <string name="visual_step">Шаг вперёд</string>
+    <string name="visual_card_score">Верно %1$d/%2$d</string>
+    <string name="visual_correct">Верно</string>
+    <string name="visual_incorrect">Не совсем</string>
+    <string name="visual_explanation">Объяснение</string>
+    <string name="visual_hide_answer">Скрыть ответ</string>
+    <string name="visual_restart_cards">Начать заново</string>
 </resources>

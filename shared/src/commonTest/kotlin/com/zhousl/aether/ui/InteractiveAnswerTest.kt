@@ -6,6 +6,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class InteractiveAnswerTest {
     private val cost = """{"id":"cost","title":"计划比较","controls":[{"id":"n","label":"人数","min":1,"max":150,"step":1,"value":50},{"id":"m","label":"月数","min":1,"max":36,"step":1,"value":12}],"metrics":[{"label":"A","expr":"30*n*m"},{"label":"B","expr":"6000+20*n*m"}],"plot":{"type":"line","x":[1,150],"series":[{"name":"A","expr":"30*x*m"},{"name":"B","expr":"6000+20*x*m"}]},"checklist":["核对单位"],"cards":[{"question":"交点？","choices":["50","100"],"answer":1}],"nodes":[{"label":"费用","detail":"按月计算","x":50,"y":50}]}"""
@@ -151,6 +153,57 @@ class InteractiveAnswerTest {
         assertEquals("第二页", full.tabs[1].text)
         val partial = assertNotNull(parsePartialAnswerSpec("""{"id":"rich","title":"学习工具","controls":[{"id":"n","type":"number","min":0,"max":100,"value":25}],"facts":[{"label":"总价","value":100},"""))
         assertEquals(1, partial.facts.size)
+    }
+
+    private val deck = """{"id":"deck","title":"卡片练习","cards":[{"question":"2+2？","choices":["3","4"],"answer":1,"explanation":"两两相加。"},{"front":"水的化学式","back":"H₂O"},{"question":"3*3？","choices":["6","9"],"answer":1,"explanation":"三三得九。"}]}"""
+
+    @Test fun cardDeckSupportsQuizLockingScoringAndFlashcardFlip() {
+        val spec = assertNotNull(parseAnswerSpec(deck))
+        assertEquals(3, spec.cards.size)
+        assertEquals("水的化学式", spec.cards[1].question)
+        assertEquals("H₂O", spec.cards[1].explanation)
+        assertNull(spec.cards[1].answer)
+        val state = AnswerState(spec)
+        assertEquals(2, state.quizTotal)
+        state.answerCard(0, 0)
+        assertEquals(0, state.quizScore())
+        state.answerCard(0, 1)
+        assertEquals(0, state.answers[0], "answered quiz card stays locked until retry")
+        state.retryCard(0)
+        state.answerCard(0, 1)
+        state.answerCard(2, 1)
+        assertEquals(2, state.quizScore())
+        state.toggleFlashcard(1)
+        assertTrue(1 in state.answers)
+        val summary = state.summary()
+        assertTrue(summary.contains("4 ✓"))
+        assertTrue(summary.contains("水的化学式"))
+        assertTrue(summary.contains("H₂O"))
+        state.toggleFlashcard(1)
+        assertFalse(1 in state.answers)
+        state.card = 2
+        state.resetDeck()
+        assertEquals(0, state.card)
+        assertTrue(state.answers.isEmpty())
+        assertEquals(0, state.quizScore())
+    }
+
+    @Test fun cardDeckUpdatesOnlyResetChangedCardsAndRejectMalformedCards() {
+        val spec = assertNotNull(parseAnswerSpec(deck))
+        val state = AnswerState(spec)
+        state.answerCard(0, 1)
+        state.toggleFlashcard(1)
+        state.updateSpec(assertNotNull(parseAnswerSpec(deck)))
+        assertEquals(1, state.answers[0])
+        assertTrue(1 in state.answers)
+        val changed = assertNotNull(parseAnswerSpec(deck.replace("2+2？", "2+3？")))
+        state.updateSpec(changed)
+        assertFalse(0 in state.answers, "stale answer must reset when a card changes")
+        assertTrue(1 in state.answers, "unchanged flashcard keeps its state")
+        assertNull(parseAnswerSpec("""{"id":"x","title":"x","cards":[{"question":"q","choices":["a"],"answer":0}]}"""))
+        assertNull(parseAnswerSpec("""{"id":"x","title":"x","cards":[{"question":"q","choices":["a","b"]}]}"""))
+        assertNull(parseAnswerSpec("""{"id":"x","title":"x","cards":[{"front":"f","back":"b","answer":0}]}"""))
+        assertNull(parseAnswerSpec("""{"id":"x","title":"x","cards":[{"back":"b"}]}"""))
     }
 
     @Test fun rejectsMalformedSpecializedFieldsAndFormatsTimer() {

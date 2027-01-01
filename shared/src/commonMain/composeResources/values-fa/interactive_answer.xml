@@ -10,4 +10,10 @@
     <string name="visual_play">پخش</string>
     <string name="visual_pause">توقف</string>
     <string name="visual_step">یک گام جلو</string>
+    <string name="visual_card_score">درست %1$d/%2$d</string>
+    <string name="visual_correct">درست</string>
+    <string name="visual_incorrect">درست نبود</string>
+    <string name="visual_explanation">توضیح</string>
+    <string name="visual_hide_answer">پنهان کردن پاسخ</string>
+    <string name="visual_restart_cards">شروع دوباره</string>
 </resources>
