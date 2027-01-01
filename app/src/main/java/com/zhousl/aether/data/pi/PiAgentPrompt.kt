@@ -2,6 +2,7 @@ package com.zhousl.aether.data.pi
 
 import com.zhousl.aether.data.AppSettings
 import com.zhousl.aether.data.LocalRuntimeId
+import com.zhousl.aether.ui.InteractiveAnswerInstructions
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -52,6 +53,8 @@ internal fun buildPiAgentInstructions(
             "\n\nThe chat has enabled the browser tool (Chrome Extension tool). Prefer selectors and DOM-reading actions, and use coordinates only as a fallback."
         )
     }
+    append("\n\n")
+    append(InteractiveAnswerInstructions)
 }
 
 private fun expandDynamicPromptPlaceholders(

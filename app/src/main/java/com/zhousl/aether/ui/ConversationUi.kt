@@ -324,6 +324,7 @@ fun ConversationScreen(
     workspaceDirectory: String,
     pendingToolInvocations: List<ChatToolInvocation>,
     pendingToolInvocationStateKey: String,
+    pendingResponseGroupId: String? = null,
     pendingResponseBlocks: List<AssistantResponseBlock>,
     pendingAssistantText: String,
     pendingStatusText: String,
@@ -518,73 +519,17 @@ fun ConversationScreen(
                 }
             }
     }
-    val autoFollowContentKey = remember(
-        conversationItems,
+    // Track the live tail and measured height instead of serializing the entire tool history per delta.
+    LaunchedEffect(
+        conversationItems.lastOrNull()?.key,
         pendingInputs,
-        pendingResponseBlocks,
-        pendingAssistantText,
-        pendingToolInvocations,
+        pendingResponseBlocks.lastOrNull(),
+        pendingAssistantText.length,
+        pendingToolInvocations.lastOrNull(),
         pendingStatusText,
         pendingStatusDetail,
         isCompacting,
         isSending,
-    ) {
-        buildString {
-            append(conversationItems.lastOrNull()?.key.orEmpty())
-            append('|')
-            append(pendingInputs.joinToString("|") { "${it.id}:${it.preview.length}:${it.attachmentCount}" })
-            append('|')
-            append(
-                pendingResponseBlocks.joinToString("|") { block ->
-                    when (block) {
-                        is AssistantResponseBlock.Text -> "${block.id}:text:${block.text.length}"
-                        is AssistantResponseBlock.ToolGroup -> block.toolInvocations.joinToString(
-                            prefix = "${block.id}:tools:",
-                            separator = ",",
-                        ) { invocation ->
-                            "${invocation.id}:${invocation.isRunning}:${invocation.outputJson.length}"
-                        }
-                        is AssistantResponseBlock.Reasoning -> buildString {
-                            append("${block.id}:reasoning:")
-                            append(block.trace.rawText.length)
-                            append(':')
-                            append(block.trace.latestStatusText.length)
-                            append(':')
-                            append(block.trace.completedAtMillis ?: 0L)
-                            append(':')
-                            append(block.trace.chunks.joinToString(",") { chunk ->
-                                "${chunk.id}:${chunk.title.length}:${chunk.detail.length}:${chunk.isPending}:${chunk.timelineOrder}"
-                            })
-                            append(':')
-                            append(block.trace.toolInvocations.joinToString(",") { invocation ->
-                                "${invocation.id}:${invocation.isRunning}:${invocation.outputJson.length}:${invocation.startedAtMillis}:${invocation.completedAtMillis ?: 0L}:${invocation.timelineOrder}"
-                            })
-                        }
-                        is AssistantResponseBlock.Status ->
-                            "${block.id}:status:${block.text}:${block.detail}"
-                    }
-                }
-            )
-            append('|')
-            append(pendingAssistantText.length)
-            append('|')
-            append(
-                pendingToolInvocations.joinToString("|") { invocation ->
-                    "${invocation.id}:${invocation.isRunning}:${invocation.outputJson.length}"
-                }
-            )
-            append('|')
-            append(pendingStatusText)
-            append('|')
-            append(pendingStatusDetail)
-            append('|')
-            append(isCompacting)
-            append('|')
-            append(isSending)
-        }
-    }
-    LaunchedEffect(
-        autoFollowContentKey,
         pendingGenerationHeightPx,
         animatedImeBottomPx,
         composerBodyHeightPx,
@@ -629,6 +574,12 @@ fun ConversationScreen(
                         ),
                 )
             } else {
+                ConversationCanvasHost(
+                    session = conversationStateKey,
+                    draft = { inputValue },
+                    onDraft = onInputChanged,
+                    preview = { MarkdownContent(markdown = it, offlinePreview = true) },
+                ) {
                 StreamingRevealHost(conversationKey = conversationStateKey) {
                 LazyColumn(
                     state = listState,
@@ -651,6 +602,10 @@ fun ConversationScreen(
                         when (item) {
                             is ConversationListItem.Message -> {
                                 val message = item.message
+                                InteractiveAnswerScope(
+                                    message = if (!message.fromUser) message.responseGroupId?.takeIf { it.isNotBlank() } ?: message.id else message.id,
+                                    streaming = message.isStreaming,
+                                ) {
                                 ConversationMessageBubble(
                                     message = message,
                                     actionsEnabled = !isSending,
@@ -666,10 +621,12 @@ fun ConversationScreen(
                                     onSwitchBranch = { delta -> onSwitchUserMessageBranch(message.id, delta) },
                                     sessionTotalTokens = sessionStats.totalTokens,
                                 )
+                                }
                             }
 
                             is ConversationListItem.AssistantGroup -> {
                                 val lastMessage = item.messages.last()
+                                InteractiveAnswerScope(message = item.key, streaming = item.messages.any { it.isStreaming }) {
                                 ConversationAssistantGroupBubble(
                                     rawMessages = item.messages,
                                     actionsEnabled = !isSending,
@@ -689,6 +646,7 @@ fun ConversationScreen(
                                     onDelete = { onDeleteMessage(lastMessage.id) },
                                     sessionTotalTokens = sessionStats.totalTokens,
                                 )
+                                }
                             }
 
                             is ConversationListItem.CompactStatus -> {
@@ -733,6 +691,10 @@ fun ConversationScreen(
                                     .animateContentSize(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                InteractiveAnswerScope(
+                                    message = pendingResponseGroupId ?: pendingToolInvocationStateKey,
+                                    streaming = true,
+                                ) {
                                 PendingAssistantTimeline(
                                     blocks = pendingResponseBlocks,
                                     workspaceDirectory = workspaceDirectory,
@@ -748,6 +710,7 @@ fun ConversationScreen(
                                     onAttachAgentModePreviewSurface = onAttachAgentModePreviewSurface,
                                     onDetachAgentModePreviewSurface = onDetachAgentModePreviewSurface,
                                 )
+                                }
                                 when (indicator) {
                                     PendingGenerationIndicator.Thinking -> {
                                         ConversationThinkingIndicator()
@@ -822,6 +785,7 @@ fun ConversationScreen(
                                 .height(1.dp)
                         )
                     }
+                }
                 }
                 }
             }

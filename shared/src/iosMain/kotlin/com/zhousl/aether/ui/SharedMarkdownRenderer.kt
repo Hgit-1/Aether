@@ -83,7 +83,11 @@ internal sealed interface SharedMarkdownTextBlock {
         val headers: List<SharedMarkdownSourceText>,
         val rows: List<List<SharedMarkdownSourceText>>,
     ) : SharedMarkdownTextBlock
-    data class CodeFence(val code: SharedMarkdownSourceText) : SharedMarkdownTextBlock
+    data class CodeFence(
+        val code: SharedMarkdownSourceText,
+        val language: String = "",
+        val closed: Boolean = true,
+    ) : SharedMarkdownTextBlock
     data object Rule : SharedMarkdownTextBlock
 }
 
@@ -180,7 +184,22 @@ internal fun SharedMarkdownTextContent(
                     onOpenLink = onOpenLink,
                     fadeSpan = fadeSpan,
                 )
-                is SharedMarkdownTextBlock.CodeFence -> Box(
+                is SharedMarkdownTextBlock.CodeFence -> if (block.language.equals("aether-ui", ignoreCase = true)) {
+                    InteractiveAnswerFence(block.code.text, block.closed) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth()
+                                .streamingBlockReveal(block.code.sourceOffset)
+                                .background(AetherSurfaceHigh, RoundedCornerShape(18.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = sharedPlainMarkdownText(block.code, fadeSpan),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                color = AetherOnSurface,
+                            )
+                        }
+                    }
+                } else Box(
                     modifier = Modifier.fillMaxWidth()
                         .streamingBlockReveal(block.code.sourceOffset)
                         .background(AetherSurfaceHigh, RoundedCornerShape(18.dp))
@@ -279,6 +298,7 @@ private fun SharedMarkdownTable(
     val columnCount = remember(headers, rows) {
         maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
     }
+    val bars = rememberTableBars(rows) { it.text }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columnWidths = remember(columnCount, maxWidth) {
             sharedMarkdownTableColumnWidths(columnCount, maxWidth)
@@ -306,6 +326,7 @@ private fun SharedMarkdownTable(
                     fadeSpan = fadeSpan,
                     isHeader = false,
                     shaded = index % 2 == 1,
+                    bar = bars.getOrNull(index),
                 )
             }
         }
@@ -339,6 +360,7 @@ private fun SharedMarkdownTableRow(
     fadeSpan: SharedMarkdownFadeSpan?,
     isHeader: Boolean,
     shaded: Boolean = false,
+    bar: Float? = null,
 ) {
     Row(
         modifier = Modifier.width(tableWidth).background(
@@ -350,7 +372,8 @@ private fun SharedMarkdownTableRow(
         ),
     ) {
         columnWidths.forEachIndexed { index, width ->
-            Box(Modifier.width(width).padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Box(Modifier.width(width).tableDataBar(if (index == 1) bar else null)
+                .padding(horizontal = 12.dp, vertical = 10.dp)) {
                 SharedMarkdownRichTextBlock(
                     text = cells.getOrNull(index) ?: SharedMarkdownSourceText("", 0),
                     style = if (isHeader) {
@@ -472,6 +495,8 @@ internal fun parseSharedMarkdownTextBlocks(
             continue
         }
         if (trimmed.startsWith("```")) {
+            val language = trimmed.removePrefix("```").trim()
+                .substringBefore(' ').substringBefore('{').lowercase()
             index++
             val codeStartOffset = lines.getOrNull(index)?.startOffset ?: line.startOffset + line.text.length
             val codeLines = mutableListOf<String>()
@@ -479,9 +504,12 @@ internal fun parseSharedMarkdownTextBlocks(
                 codeLines += lines[index].text
                 index++
             }
-            if (index < lines.size) index++
+            val closed = index < lines.size
+            if (closed) index++
             blocks += SharedMarkdownTextBlock.CodeFence(
                 SharedMarkdownSourceText(codeLines.joinToString("\n"), codeStartOffset),
+                language = language,
+                closed = closed,
             )
             continue
         }

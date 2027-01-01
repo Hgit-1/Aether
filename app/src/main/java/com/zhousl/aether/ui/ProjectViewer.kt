@@ -369,14 +369,34 @@ internal fun ProjectViewer(
         tabs = tabs.close(id)
         tabState.removeState(id)
     }
-    BackHandler(onBack = onBack)
+    // Returning from a document selects its originating tab without closing editors or PTYs.
+    var origins by rememberSaveable(projectRoot) { mutableStateOf(hashMapOf<Int, Int>()) }
+    fun openChild(kind: ViewerTab, location: String = "") {
+        val parent = tabs.active
+        val next = tabs.open(kind, location, replace = tabs.pages.size >= MaxWorkspaceTabs)
+        if (next.active != parent) {
+            origins = HashMap(origins.filter { (id, from) ->
+                from != next.active && next.pages.any { it.id == id } && next.pages.any { it.id == from }
+            }).apply { put(next.active, parent) }
+        }
+        tabs = next
+    }
+    val dispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val navigateBack: () -> Unit = { dispatcher?.onBackPressed() ?: onBack() }
+    BackHandler {
+        val origin = origins[tabs.active]
+        if (origin != null && tabs.pages.any { it.id == origin }) {
+            origins = HashMap(origins).apply { remove(tabs.active) }
+            tabs = tabs.copy(active = origin)
+        } else onBack()
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
+                IconButton(onClick = navigateBack, modifier = Modifier.size(42.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.project_viewer_back), Modifier.size(19.dp))
                 }
                 LazyRow(
@@ -471,7 +491,7 @@ internal fun ProjectViewer(
             }
             HorizontalDivider()
             if (page.kind != ViewerTab.Start && page.kind != ViewerTab.Web && page.kind != ViewerTab.Terminal) Row(
-                Modifier.fillMaxWidth().heightIn(min = 34.dp).workspaceReturnSwipe(onBack).padding(start = 12.dp, end = 4.dp),
+                Modifier.fillMaxWidth().heightIn(min = 34.dp).workspaceReturnSwipe(navigateBack).padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(projectRoot ?: projectName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -484,7 +504,7 @@ internal fun ProjectViewer(
             }
             workspaceControls?.invoke()
             Box(Modifier.fillMaxWidth().weight(1f).workspaceReturnSwipe(
-                if (page.kind == ViewerTab.Terminal || page.kind == ViewerTab.Web) null else onBack,
+                if (page.kind == ViewerTab.Terminal || page.kind == ViewerTab.Web) null else navigateBack,
             )) {
                 tabState.SaveableStateProvider(page.id) {
                     when (page.kind) {
@@ -512,7 +532,7 @@ internal fun ProjectViewer(
                         )
                         ViewerTab.Files -> WorkspaceFiles(source, documents, reload, addToDraft) { file ->
                             recordRecent(file)
-                            tabs = tabs.open(ViewerTab.File, file, replace = tabs.pages.size >= MaxWorkspaceTabs)
+                            openChild(ViewerTab.File, file)
                         }
                         ViewerTab.File -> if (source == null) ViewerMessage(stringResource(R.string.project_viewer_no_folder))
                             else WorkspaceFile(
@@ -531,8 +551,8 @@ internal fun ProjectViewer(
                                     val url = verifiedProjectWebUrl(link)
                                     if (file != null) {
                                         recordRecent(file)
-                                        tabs = tabs.open(ViewerTab.File, file, replace = tabs.pages.size >= MaxWorkspaceTabs)
-                                    } else if (url != null) tabs = tabs.open(ViewerTab.Web, url, replace = tabs.pages.size >= MaxWorkspaceTabs)
+                                        openChild(ViewerTab.File, file)
+                                    } else if (url != null) openChild(ViewerTab.Web, url)
                                 },
                             )
                         ViewerTab.Diff -> if (source == null) {
@@ -553,10 +573,10 @@ internal fun ProjectViewer(
                                         title = stringResource(R.string.project_changes_clean_title),
                                         message = stringResource(R.string.project_viewer_empty_diff),
                                         primaryAction = stringResource(R.string.project_changes_view_history) to {
-                                            tabs = tabs.open(ViewerTab.Git, replace = tabs.pages.size >= MaxWorkspaceTabs)
+                                            openChild(ViewerTab.Git)
                                         },
                                         secondaryAction = stringResource(R.string.project_changes_browse_files) to {
-                                            tabs = tabs.open(ViewerTab.Files, replace = tabs.pages.size >= MaxWorkspaceTabs)
+                                            openChild(ViewerTab.Files)
                                         },
                                     )
                                 } else {
@@ -1019,6 +1039,13 @@ private fun WorkspaceFiles(
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var sortMode by rememberSaveable { mutableIntStateOf(0) }
     var actionPath by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = actionPath != null || query.isNotEmpty() || directory.isNotEmpty()) {
+        when {
+            actionPath != null -> actionPath = null
+            query.isNotEmpty() -> query = ""
+            else -> directory = directory.substringBeforeLast('/', "")
+        }
+    }
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
@@ -1183,6 +1210,9 @@ private fun WorkspaceFile(
     val markdown = projectViewerIsMarkdown(path)
     var markdownSource by rememberSaveable(path) { mutableStateOf(false) }
     var mode by rememberSaveable(path) { mutableStateOf(if (html) "preview" else "source") }
+    BackHandler(enabled = markdownSource || (html && mode != "preview")) {
+        if (html) mode = "preview" else markdownSource = false
+    }
     Column(Modifier.fillMaxSize()) {
         if (actions != null) WorkspaceFileActionsBar(path, actions, canEdit = !media && officeKind == null && !legacyOffice, onSaved = onSaved, onRenamed = onRenamed)
         if (officeKind != null) {

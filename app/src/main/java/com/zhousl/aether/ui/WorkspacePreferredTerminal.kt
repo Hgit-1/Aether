@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.zhousl.aether.R
 import com.zhousl.aether.data.LocalRuntimeId
 
-/** The workspace terminal follows the app's selected default, not the agent's execution runtime. */
+/** Only an existing Termux tab in an Alpine folder needs a runtime switch prompt. */
 @Composable
 internal fun WorkspacePreferredTerminal(
     runtime: LocalRuntimeId?,
@@ -36,8 +36,12 @@ internal fun WorkspacePreferredTerminal(
         return
     }
     if (runtime == LocalRuntimeId.Termux && terminalReady && termuxContent != null) {
+        if (onUseAlpine == null) {
+            termuxContent()
+            return
+        }
         Column(Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -46,10 +50,10 @@ internal fun WorkspacePreferredTerminal(
                     Text(
                         stringResource(R.string.workspace_terminal_runtime_mismatch),
                         modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
                     )
-                    if (onUseAlpine != null) TextButton(onClick = onUseAlpine) {
+                    TextButton(onClick = onUseAlpine) {
                         Text(stringResource(R.string.workspace_terminal_use_alpine), style = MaterialTheme.typography.labelSmall)
                     }
                     TextButton(onClick = onOpenRuntimeSettings) {

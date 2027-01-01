@@ -1,0 +1,11 @@
+<resources>
+    <string name="canvas_open">在画布中打开</string>
+    <string name="canvas_edit">编辑</string>
+    <string name="canvas_preview">预览</string>
+    <string name="canvas_original">原文</string>
+    <string name="canvas_undo">撤销</string>
+    <string name="canvas_redo">重做</string>
+    <string name="canvas_hint">修改仅在当前聊天页暂存，离开前请复制或加入草稿。</string>
+    <string name="canvas_selection">选区加入草稿</string>
+    <string name="canvas_draft">加入草稿</string>
+</resources>

@@ -24,6 +24,8 @@ internal fun buildSharedPiAgentInstructions(
             "for example [report.pdf](file:///absolute/path/report.pdf). Do not use another URI scheme for local file links. " +
             "Only claim commands or actions that were actually performed."
     )
+    append("\n\n")
+    append(InteractiveAnswerInstructions)
 }
 
 private val SharedDynamicPromptPlaceholderRegex = Regex("""\{\{\s*([A-Za-z0-9_-]+)\s*\}\}""")

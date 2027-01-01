@@ -316,7 +316,11 @@ internal fun MarkdownContentBody(
                         }
 
                         is MarkdownBlock.CodeFence -> {
-                            MarkdownCodeFence(block.code, fadeSpan)
+                            if (block.language.equals("aether-ui", ignoreCase = true)) {
+                                InteractiveAnswerFence(block.code.text, block.closed) {
+                                    MarkdownCodeFence(block.code, fadeSpan)
+                                }
+                            } else MarkdownCodeFence(block.code, fadeSpan)
                         }
 
                         is MarkdownBlock.Image -> if (offlinePreview) {
@@ -493,6 +497,7 @@ internal fun MarkdownTable(
         maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
     }
 
+    val bars = rememberTableBars(rows) { it.text }
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columnWidths = remember(columnCount, maxWidth) {
             markdownTableColumnWidths(columnCount, maxWidth)
@@ -524,6 +529,7 @@ internal fun MarkdownTable(
                     fadeSpan = fadeSpan,
                     isHeader = false,
                     shaded = index % 2 == 1,
+                    bar = bars.getOrNull(index),
                 )
             }
         }
@@ -561,6 +567,7 @@ internal fun MarkdownTableRow(
     fadeSpan: MarkdownFadeSpan?,
     isHeader: Boolean,
     shaded: Boolean = false,
+    bar: Float? = null,
 ) {
     Row(
         modifier = Modifier
@@ -578,6 +585,7 @@ internal fun MarkdownTableRow(
             Box(
                 modifier = Modifier
                     .width(columnWidth)
+                    .tableDataBar(if (index == 1) bar else null)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 MarkdownRichTextBlock(

@@ -1,0 +1,13 @@
+<resources>
+    <string name="visual_preparing">Подготовка интерактивного ответа…</string>
+    <string name="visual_source">Исходные данные</string>
+    <string name="visual_reset">Сбросить параметры</string>
+    <string name="visual_expand">Развернуть ответ</string>
+    <string name="visual_flip">Показать ответ</string>
+    <string name="visual_retry">Ещё раз</string>
+    <string name="visual_next">Далее</string>
+    <string name="visual_undefined">Для этих значений нет конечных результатов.</string>
+    <string name="visual_play">Воспроизвести</string>
+    <string name="visual_pause">Пауза</string>
+    <string name="visual_step">Шаг вперёд</string>
+</resources>

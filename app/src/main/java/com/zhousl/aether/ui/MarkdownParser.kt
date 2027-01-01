@@ -111,7 +111,11 @@ internal sealed interface MarkdownBlock {
         val headers: List<MarkdownSourceText>,
         val rows: List<List<MarkdownSourceText>>,
     ) : MarkdownBlock
-    data class CodeFence(val code: MarkdownSourceText) : MarkdownBlock
+    data class CodeFence(
+        val code: MarkdownSourceText,
+        val language: String = "",
+        val closed: Boolean = true,
+    ) : MarkdownBlock
     data object Rule : MarkdownBlock
 }
 
@@ -139,7 +143,8 @@ internal fun parseMarkdown(markdown: String): List<MarkdownBlock> {
                 codeLines += lines[index].text
                 index++
             }
-            if (index < lines.size) index++
+            val closed = index < lines.size
+            if (closed) index++
             val code = MarkdownSourceText(
                 text = codeLines.joinToString("\n"),
                 sourceOffset = codeStartOffset,
@@ -155,7 +160,7 @@ internal fun parseMarkdown(markdown: String): List<MarkdownBlock> {
                     )
                 )
             } else {
-                MarkdownBlock.CodeFence(code)
+                MarkdownBlock.CodeFence(code, fenceLanguage, closed)
             }
             continue
         }

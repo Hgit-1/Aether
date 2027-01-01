@@ -1038,6 +1038,8 @@ internal fun AssistantMessageAction(
 
 @Composable
 internal fun AssistantMessageActions(
+    canvasId: String,
+    canvasSource: () -> String,
     usageStatistics: ChatUsageStatistics?,
     sessionTotalTokens: Long?,
     actionsEnabled: Boolean,
@@ -1075,6 +1077,7 @@ internal fun AssistantMessageActions(
                 contentDescription = stringResource(R.string.common_copy_reply),
                 onClick = onCopy,
             )
+            CanvasReplyAction(canvasId, canvasSource)
             AssistantMessageAction(
                 icon = LucideIcons.RotateCcw,
                 contentDescription = stringResource(R.string.common_redo_reply),

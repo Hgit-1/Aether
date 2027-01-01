@@ -1,0 +1,13 @@
+<resources>
+    <string name="visual_preparing">正在准备可交互回答…</string>
+    <string name="visual_source">查看源数据</string>
+    <string name="visual_reset">重置控件</string>
+    <string name="visual_expand">展开可交互回答</string>
+    <string name="visual_flip">显示答案</string>
+    <string name="visual_retry">再试一次</string>
+    <string name="visual_next">下一题</string>
+    <string name="visual_undefined">当前输入下没有可绘制的有限值。</string>
+    <string name="visual_play">播放</string>
+    <string name="visual_pause">暂停</string>
+    <string name="visual_step">单步前进</string>
+</resources>

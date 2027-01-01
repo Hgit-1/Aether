@@ -1240,6 +1240,7 @@ private fun AetherAppContent(
                                     workspaceDirectory = currentRuntimeWorkspaceDirectory,
                                     pendingToolInvocations = pendingToolInvocations,
                                     pendingToolInvocationStateKey = "pending-tools-${uiState.currentSessionId}",
+                                    pendingResponseGroupId = activeStreamingResponseGroupId,
                                     pendingResponseBlocks = pendingResponseBlocks,
                                     pendingAssistantText = pendingAssistantText,
                                     pendingStatusText = currentSessionExecution?.pendingStatusText.orEmpty(),
@@ -1480,7 +1481,9 @@ private fun AetherAppContent(
                                         } else null,
                                         preferredTerminal = { tabId, tabName, onTerminalBack ->
                                             var pinnedRuntime by rememberSaveable { mutableStateOf("") }
-                                            val runtime = LocalRuntimeId.fromStorage(pinnedRuntime) ?: uiState.settings.defaultRuntimeId
+                                            // Project files and folders picked in this viewer are always served by Alpine.
+                                            val runtime = LocalRuntimeId.fromStorage(pinnedRuntime)
+                                                ?: if (viewerFolder != null) LocalRuntimeId.Alpine else uiState.settings.defaultRuntimeId
                                             val ready = when (runtime) {
                                                 LocalRuntimeId.Alpine -> uiState.alpineSetupState.isReady
                                                 LocalRuntimeId.Termux -> effectiveTermuxSetupState.isReady
@@ -1525,8 +1528,11 @@ private fun AetherAppContent(
                                                 terminalReady = ready,
                                                 onOpenTermux = openTermuxFallback,
                                                 onOpenRuntimeSettings = viewModel::openSettings,
-                                                onUseAlpine = if (runtime == LocalRuntimeId.Termux && uiState.alpineSetupState.isReady) {
-                                                    { pinnedRuntime = LocalRuntimeId.Alpine.storageValue }
+                                                onUseAlpine = if (viewerFolder != null && runtime == LocalRuntimeId.Termux && uiState.alpineSetupState.isReady) {
+                                                    {
+                                                        viewModel.workspaceTerminalSessions.closeTab(currentViewerStateKey, tabId)
+                                                        pinnedRuntime = LocalRuntimeId.Alpine.storageValue
+                                                    }
                                                 } else null,
                                                 alpineContent = terminalContent,
                                                 termuxContent = terminalContent,

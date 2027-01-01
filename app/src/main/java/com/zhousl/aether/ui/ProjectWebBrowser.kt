@@ -357,6 +357,21 @@ internal fun ProjectWebBrowser(
         staticLoading = false
     }
 
+    // A remotely hosted ComposeView has no Activity dispatcher; its parent handles back instead.
+    if (!useEmbeddedSurface) {
+        androidx.activity.compose.BackHandler(
+            enabled = review || picking || element != null || staticHtml != null || staticLoading || editing || back,
+        ) {
+            when {
+                review -> review = false
+                picking || element != null -> clearPick()
+                staticHtml != null || staticLoading -> clearStaticPreview()
+                editing -> { focus.clearFocus(force = true); invalid = false; address = current.orEmpty() }
+                else -> browser?.goBack()
+            }
+        }
+    }
+
     fun openStaticPreview() {
         val url = current ?: return
         if (staticLoading) return

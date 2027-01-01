@@ -1,0 +1,13 @@
+<resources>
+    <string name="visual_preparing">در حال آماده‌سازی پاسخ تعاملی…</string>
+    <string name="visual_source">نمایش داده منبع</string>
+    <string name="visual_reset">بازنشانی کنترل‌ها</string>
+    <string name="visual_expand">بزرگ‌نمایی پاسخ تعاملی</string>
+    <string name="visual_flip">نمایش پاسخ</string>
+    <string name="visual_retry">تلاش دوباره</string>
+    <string name="visual_next">بعدی</string>
+    <string name="visual_undefined">برای این ورودی‌ها مقدار متناهی وجود ندارد.</string>
+    <string name="visual_play">پخش</string>
+    <string name="visual_pause">توقف</string>
+    <string name="visual_step">یک گام جلو</string>
+</resources>

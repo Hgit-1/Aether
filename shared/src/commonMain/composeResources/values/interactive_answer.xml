@@ -1,0 +1,13 @@
+<resources>
+    <string name="visual_preparing">Preparing interactive answer…</string>
+    <string name="visual_source">View source data</string>
+    <string name="visual_reset">Reset controls</string>
+    <string name="visual_expand">Expand interactive answer</string>
+    <string name="visual_flip">Reveal answer</string>
+    <string name="visual_retry">Try again</string>
+    <string name="visual_next">Next</string>
+    <string name="visual_undefined">No finite values for these inputs.</string>
+    <string name="visual_play">Play</string>
+    <string name="visual_pause">Pause</string>
+    <string name="visual_step">Step forward</string>
+</resources>

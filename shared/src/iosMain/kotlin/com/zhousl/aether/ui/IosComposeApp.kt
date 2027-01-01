@@ -6316,13 +6316,15 @@ private fun SharedChatScreen(
     val fileCouldNotSaveMessage = stringResource(Res.string.file_could_not_save)
     val aetherFileName = stringResource(Res.string.chat_aether_file)
     val conversationContentKey = remember(
-        visibleMessages,
+        visibleMessages.size,
+        visibleMessages.lastOrNull(),
         pendingTurns,
         streamingStatus,
         browserDisplayState.lastUpdatedMillis,
     ) {
         buildString {
-            visibleMessages.forEach { message ->
+            append(visibleMessages.size)
+            visibleMessages.lastOrNull()?.let { message ->
                 append(message.id)
                 append(':')
                 append(message.text.length)
@@ -6527,6 +6529,12 @@ private fun SharedChatScreen(
                         ),
                     )
                 } else {
+                    ConversationCanvasHost(
+                        session = composerSessionKey,
+                        draft = { composerState.input },
+                        onDraft = onInputChanged,
+                        preview = { SharedMarkdownTextContent(markdown = it, onOpenLink = {}) },
+                    ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize()
@@ -6610,6 +6618,10 @@ private fun SharedChatScreen(
                                         overlayText = message.sharedBrowserOverlayText(),
                                     )
                                 }
+                                InteractiveAnswerScope(
+                                    message = if (!message.fromUser) message.responseGroupId.ifBlank { message.id } else message.id,
+                                    streaming = message.isStreaming,
+                                ) {
                                 SharedConversationMessage(
                                     message = if (showBrowserCard) message.withoutSharedBrowserTools() else message,
                                     canRetry = !message.fromUser && !isSending,
@@ -6691,6 +6703,7 @@ private fun SharedChatScreen(
                                         tokenUsageSource = message.tokenUsageSource,
                                     ),
                                 )
+                                }
                             }
                         }
                         if (streamingStatus == SharedCompactingStatus) {
@@ -6707,6 +6720,7 @@ private fun SharedChatScreen(
                         item {
                             SharedAetherExtensionSlot(SharedExtensionSlotChatListEnd)
                         }
+                    }
                     }
                 }
                 ConversationTopBar(

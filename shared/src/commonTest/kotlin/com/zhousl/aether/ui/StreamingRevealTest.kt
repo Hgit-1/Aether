@@ -77,9 +77,29 @@ class StreamingRevealTest {
         timeline.update(source, 0)
         timeline.advance(64)
         assertEquals(source, timeline.visibleText)
+        assertTrue(timeline.batches.size <= 12)
         assertTrue(timeline.batches.maxOf { it.startedAtMillis } <= 224)
         timeline.advance(624)
         assertFalse(timeline.hasWork())
+    }
+
+    @Test
+    fun completedFenceWithoutNewlineResumesInProse() {
+        val timeline = StreamingRevealTimeline()
+        val code = "intro\n```kt\nval n = 1\n```"
+        timeline.update(code, 0)
+        timeline.advance(64)
+        timeline.update("$code\nMore", 70)
+        timeline.advance(134)
+        assertEquals("$code\nMore", timeline.visibleText)
+    }
+
+    @Test
+    fun dataBarsOnlyCompareCompatibleNumbers() {
+        assertEquals(listOf(.25f, 1f), dataBarFractions(listOf("2", "8")))
+        assertEquals(listOf(.25f, .50f), dataBarFractions(listOf("25%", "50%")))
+        assertTrue(dataBarFractions(listOf("25%", "50")).isEmpty())
+        assertTrue(dataBarFractions(listOf("NaN", "50")).isEmpty())
     }
 
     @Test

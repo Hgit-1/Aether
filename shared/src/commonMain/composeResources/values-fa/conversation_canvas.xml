@@ -1,0 +1,11 @@
+<resources>
+    <string name="canvas_open">باز کردن در بوم</string>
+    <string name="canvas_edit">ویرایش</string>
+    <string name="canvas_preview">پیش‌نمایش</string>
+    <string name="canvas_original">متن اصلی</string>
+    <string name="canvas_undo">واگرد</string>
+    <string name="canvas_redo">انجام دوباره</string>
+    <string name="canvas_hint">پیش از خروج از گفتگو، تغییرات را کپی کنید یا به پیش‌نویس بیفزایید.</string>
+    <string name="canvas_selection">افزودن انتخاب</string>
+    <string name="canvas_draft">افزودن به پیش‌نویس</string>
+</resources>

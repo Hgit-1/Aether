@@ -171,7 +171,7 @@ struct NativeSettingsView: View {
             }
             Section {
                 settingsLink(.skills, "puzzlepiece", model.text("Agent Skills", "Agent Skills"), "\(model.skills.count)")
-                settingsLink(.extensions, "shippingbox", model.text("Pi Extensions", "Pi Extensions"), extensionSummary)
+                settingsLink(.extensions, "shippingbox", model.text("Pi Extensions", "扩展"), extensionSummary)
                 settingsLink(.alpine, "terminal", "Alpine", alpineSummary)
             }
             Section {

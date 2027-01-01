@@ -1414,6 +1414,7 @@ internal fun SharedConversationMessage(
                     !message.assistantActionsHidden
                 ) {
                     SharedMessageActions(
+                        canvasId = message.id,
                         text = message.text,
                         usage = message.usage,
                         canRetry = canRetry,
@@ -3121,6 +3122,7 @@ private fun SharedGenerationStatusCard(
 
 @Composable
 private fun SharedMessageActions(
+    canvasId: String,
     text: String,
     usage: SharedPiUsage?,
     canRetry: Boolean,
@@ -3158,6 +3160,7 @@ private fun SharedMessageActions(
                 stringResource(Res.string.common_copy_reply),
                 enabled = true,
             ) { onCopy(text) }
+            CanvasReplyAction(canvasId) { text }
             MessageActionIcon(
                 LucideIcons.RotateCcw,
                 stringResource(Res.string.common_redo_reply),

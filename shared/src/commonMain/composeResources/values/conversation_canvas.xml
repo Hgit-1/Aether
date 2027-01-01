@@ -1,0 +1,11 @@
+<resources>
+    <string name="canvas_open">Open in Canvas</string>
+    <string name="canvas_edit">Edit</string>
+    <string name="canvas_preview">Preview</string>
+    <string name="canvas_original">Original</string>
+    <string name="canvas_undo">Undo</string>
+    <string name="canvas_redo">Redo</string>
+    <string name="canvas_hint">Edits last until you leave this chat. Copy to keep them.</string>
+    <string name="canvas_selection">Add selection</string>
+    <string name="canvas_draft">Add to draft</string>
+</resources>

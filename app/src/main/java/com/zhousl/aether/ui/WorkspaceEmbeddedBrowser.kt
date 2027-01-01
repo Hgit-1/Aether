@@ -111,6 +111,13 @@ internal fun WorkspaceEmbeddedBrowser(
     fun dispatch(action: Int, addressedUrl: String? = null) {
         if (connected) actions.trySend(ProjectWebSurfaceCommand(action, addressedUrl))
     }
+    androidx.activity.compose.BackHandler(enabled = pick != null || editing || (connected && back)) {
+        when {
+            pick != null -> closeAnnotation()
+            editing -> { focus.clearFocus(force = true); invalid = false; address = url }
+            else -> dispatch(ProjectWebSurfaceProtocol.BACK_ACTION)
+        }
+    }
     fun navigate() {
         val checked = projectWebBrowserUrl(address)
         invalid = checked == null

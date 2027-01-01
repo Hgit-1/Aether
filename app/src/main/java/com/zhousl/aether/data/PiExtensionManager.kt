@@ -109,6 +109,14 @@ data class PiPackageDetails(
 )
 
 internal fun parsePiPackageCatalog(html: String): List<PiExtensionCatalogEntry> {
+    val rows = parsePiCatalogRows(html)
+    if (rows.isNotEmpty()) return rows.map { row ->
+        PiExtensionCatalogEntry(
+            row.name, row.source, row.description, row.author, row.monthlyDownloads,
+            row.packageUrl, row.npmUrl, "", row.types,
+            detectPiPackageCompatibility(name = row.name, description = row.description, types = row.types),
+        )
+    }
     val document = Jsoup.parse(html, PiPackagesUrl)
     return document
         .select("article[data-package-card]")
@@ -392,7 +400,9 @@ class PiExtensionManager(
                     error("Pi package catalog failed with HTTP ${response.code}.")
                 }
                 val html = response.body?.string() ?: error("Pi package catalog returned an empty body.")
-                parsePiPackageCatalog(html)
+                parsePiPackageCatalog(html).also { rows ->
+                    check(rows.isNotEmpty()) { appContext.getString(com.zhousl.aether.R.string.settings_catalog_unavailable) }
+                }
             }
         }
     }

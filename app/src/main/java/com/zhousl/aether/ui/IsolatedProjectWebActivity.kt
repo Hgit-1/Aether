@@ -78,7 +78,7 @@ class IsolatedProjectWebActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { finishBrowser() }) {
+                            IconButton(onClick = { onBackPressedDispatcher.onBackPressed() }) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.project_viewer_back))
                             }
                             Text(stringResource(R.string.project_web_process_title),

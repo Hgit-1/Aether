@@ -52,11 +52,15 @@ internal class StreamingRevealTimeline(initialText: String = "") {
         private set
     private var pendingSince: Long? = null
     private var streaming = true
+    private var scanStart = 0
+    private var heldLength = -1
 
     fun update(text: String, nowMillis: Long, isStreaming: Boolean = true) {
         if (!text.startsWith(source)) {
             // A retry/replacement must not reuse the previous response's source offsets.
             visibleText = ""
+            scanStart = 0
+            heldLength = -1
             batches = emptyList()
             pendingSince = null
         }
@@ -67,21 +71,31 @@ internal class StreamingRevealTimeline(initialText: String = "") {
     }
 
     fun advance(nowMillis: Long) {
-        batches = batches.filter { it.alpha(nowMillis) < 1f }
+        if (batches.any { it.alpha(nowMillis) >= 1f }) {
+            batches = batches.filter { it.alpha(nowMillis) < 1f }
+        }
         val pendingAt = pendingSince ?: return
         if (streaming && nowMillis - pendingAt < BatchWindowMillis) return
-        val units = streamingRevealUnits(source)
-        val readyEnd = if (streaming && nowMillis - pendingAt < FenceHoldMillis) {
+        val holdFence = streaming && nowMillis - pendingAt < FenceHoldMillis
+        if (holdFence && heldLength == source.length) return
+        // Completed lines outside a fence never change during append-only streaming.
+        val units = streamingRevealUnits(source, scanStart)
+        val readyEnd = if (holdFence) {
             units.openFenceStart?.coerceAtLeast(visibleText.length) ?: source.length
         } else source.length
+        heldLength = if (readyEnd < source.length) source.length else -1
+        scanStart = units.resumeAt
         val ranges = units.ranges.mapNotNull { range ->
             val start = maxOf(visibleText.length, range.first)
             val end = minOf(readyEnd, range.last + 1)
             if (end > start) start until end else null
         }
         if (ranges.isEmpty()) return
-        val spacing = if (ranges.size < 2) 0L else min(45L, MaximumStaggerMillis / (ranges.size - 1))
-        batches = batches + ranges.mapIndexed { index, range ->
+        // Limit concurrent path masks even when the provider flushes thousands of tokens at once.
+        val groups = if (ranges.size <= 12) ranges else ranges.chunked((ranges.size + 11) / 12)
+            .map { it.first().first..it.last().last }
+        val spacing = if (groups.size < 2) 0L else min(36L, MaximumStaggerMillis / (groups.size - 1))
+        batches = batches + groups.mapIndexed { index, range ->
             StreamingRevealBatch(range, nowMillis + index * spacing)
         }
         visibleText = source.substring(0, readyEnd)
@@ -94,15 +108,18 @@ internal class StreamingRevealTimeline(initialText: String = "") {
     fun hasWork(): Boolean = pendingSince != null || batches.isNotEmpty()
 }
 
-internal data class StreamingRevealUnits(val ranges: List<IntRange>, val openFenceStart: Int?)
+internal data class StreamingRevealUnits(val ranges: List<IntRange>, val openFenceStart: Int?, val resumeAt: Int)
 
 /** Short phrases share an opacity; headings and fenced code are atomic presentation units. */
-internal fun streamingRevealUnits(text: String): StreamingRevealUnits {
+private val combiningCategories = setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK)
+
+internal fun streamingRevealUnits(text: String, startOffset: Int = 0): StreamingRevealUnits {
     val ranges = mutableListOf<IntRange>()
-    var offset = 0
+    var offset = startOffset
     var fenceStart: Int? = null
     var fenceMarker = ""
-    for (line in text.splitToSequence('\n')) {
+    var resumeAt = startOffset
+    for (line in text.substring(startOffset).splitToSequence('\n')) {
         val end = min(text.length, offset + line.length + 1)
         val trimmed = line.trimStart()
         val markerChar = trimmed.firstOrNull()
@@ -124,10 +141,11 @@ internal fun streamingRevealUnits(text: String): StreamingRevealUnits {
                 val char = text[index]
                 val next = text.getOrNull(index + 1)
                 val canSplit = next == null || (!next.isLowSurrogate() &&
-                    next.category !in listOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK) &&
+                    next.category !in combiningCategories &&
                     next != '\u200D' && char != '\u200D')
                 val boundary = char in "，。！？；：、,.!?;:\n" ||
-                    (index - start >= 27 && (char.isWhitespace() || char.code in 0x2E80..0x9FFF))
+                    (index - start >= 9 && char.isWhitespace()) ||
+                    (index - start >= 5 && char.code in 0x2E80..0x9FFF)
                 if (canSplit && boundary) {
                     ranges += start..index
                     start = index + 1
@@ -136,10 +154,11 @@ internal fun streamingRevealUnits(text: String): StreamingRevealUnits {
             }
             if (start < end) ranges += start until end
         }
+        if (fenceStart == null && end > offset && text[end - 1] == '\n') resumeAt = end
         offset = end
     }
     fenceStart?.let { ranges += it until text.length }
-    return StreamingRevealUnits(ranges, fenceStart)
+    return StreamingRevealUnits(ranges, fenceStart, resumeAt)
 }
 
 @Stable
@@ -205,6 +224,10 @@ fun StreamingRevealContent(
                 if (isStreaming) store?.register(it)
             }
     }
+    if (!isStreaming && !state.timeline.hasWork() && state.text == normalized) {
+        content(normalized)
+        return
+    }
     LaunchedEffect(normalized, isStreaming, reduceMotion) {
         if (!reduceMotion) {
             val now = state.nowMillis()
@@ -262,7 +285,9 @@ fun RevealingMarkdownText(
         val now = state.frameMillis
         if (maskRanges.none { it.first.alpha(now) < 1f }) {
             drawContent()
-        } else if (layout?.layoutInput?.text == text) {
+        } else if (layout?.layoutInput?.text != text) {
+            drawContent()
+        } else {
             val masks = maskCache.paths(requireNotNull(layout), maskRanges)
             // Mask alpha, preserving link colors, bold text, code backgrounds and selection.
             drawIntoCanvas { it.saveLayer(Rect(0f, 0f, size.width, size.height), paint) }

@@ -1,0 +1,11 @@
+<resources>
+    <string name="canvas_open">Открыть в Canvas</string>
+    <string name="canvas_edit">Правка</string>
+    <string name="canvas_preview">Просмотр</string>
+    <string name="canvas_original">Оригинал</string>
+    <string name="canvas_undo">Отменить</string>
+    <string name="canvas_redo">Повторить</string>
+    <string name="canvas_hint">Перед выходом из чата скопируйте изменения или добавьте их в черновик.</string>
+    <string name="canvas_selection">Вставить выделение</string>
+    <string name="canvas_draft">В черновик</string>
+</resources>

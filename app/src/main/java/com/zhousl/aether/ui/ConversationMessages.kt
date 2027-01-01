@@ -927,6 +927,8 @@ internal fun AssistantMessageBlock(
         }
         if (showActions) {
             AssistantMessageActions(
+                canvasId = message.id,
+                canvasSource = { message.text },
                 usageStatistics = message.usageStatistics,
                 sessionTotalTokens = sessionTotalTokens,
                 actionsEnabled = actionsEnabled,
@@ -1038,6 +1040,8 @@ fun ConversationAssistantGroupBubble(
             GeneratedDocumentCards(messages, workspaceDirectory, onOpenLink)
             if (showActions) {
                 AssistantMessageActions(
+                    canvasId = messages.last().id,
+                    canvasSource = { messages.joinToString("\n\n") { it.text }.trim() },
                     usageStatistics = groupUsageStatistics,
                     sessionTotalTokens = sessionTotalTokens,
                     actionsEnabled = actionsEnabled,
@@ -1151,6 +1155,8 @@ fun ConversationAssistantGroupBubble(
         GeneratedDocumentCards(messages, workspaceDirectory, onOpenLink)
         if (showActions) {
             AssistantMessageActions(
+                canvasId = messages.last().id,
+                canvasSource = { messages.joinToString("\n\n") { it.text }.trim() },
                 usageStatistics = groupUsageStatistics,
                 sessionTotalTokens = sessionTotalTokens,
                 actionsEnabled = actionsEnabled,

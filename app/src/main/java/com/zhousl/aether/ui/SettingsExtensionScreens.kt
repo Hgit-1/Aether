@@ -1482,9 +1482,18 @@ internal fun PiExtensionsPage(
         )
     }
 
+    fun navigateBack() {
+        when {
+            selectedTab == 2 && searchValue.text.isNotEmpty() -> searchValue = TextFieldValue("")
+            selectedTab == 2 && discoverFilter != 0 -> discoverFilter = 0
+            selectedTab != 0 -> selectedTab = 0
+            else -> onBack()
+        }
+    }
+    BackHandler(enabled = selectedTab != 0, onBack = ::navigateBack)
     SubPageScaffold(
         title = stringResource(R.string.settings_pi_extensions),
-        onBack = onBack,
+        onBack = ::navigateBack,
         trailingIcon = Icons.Rounded.FileUpload,
         trailingEnabled = operationSource.isBlank(),
         trailingLoading = operationSource == "import",

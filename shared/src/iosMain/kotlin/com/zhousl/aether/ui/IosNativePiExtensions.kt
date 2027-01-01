@@ -236,8 +236,16 @@ internal class SharedPiExtensionCatalogClient {
     }
 }
 
-internal fun parseSharedPiPackageCatalog(html: String): List<SharedPiCatalogEntry> =
-    Regex(
+internal fun parseSharedPiPackageCatalog(html: String): List<SharedPiCatalogEntry> {
+    val rows = com.zhousl.aether.data.parsePiCatalogRows(html)
+    if (rows.isNotEmpty()) return rows.map { row ->
+        SharedPiCatalogEntry(
+            row.name, row.source, row.description, row.author, row.monthlyDownloads,
+            row.packageUrl, row.npmUrl, "", row.types,
+            detectSharedPiCompatibility(name = row.name, description = row.description, types = row.types),
+        )
+    }
+    return Regex(
         """<article\b(?=[^>]*\bdata-package-card\b)([^>]*)>(.*?)</article>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     ).findAll(html).mapNotNull { match ->
@@ -287,6 +295,7 @@ internal fun parseSharedPiPackageCatalog(html: String): List<SharedPiCatalogEntr
                 .thenBy { it.name.lowercase() }
         )
         .toList()
+}
 
 private fun parseSharedPiPackageDetails(
     html: String,

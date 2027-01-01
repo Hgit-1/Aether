@@ -917,6 +917,7 @@
     <string name="settings_old_command_history_retention_hours_value">Keep output for</string>
     <string name="settings_old_command_history_retention_hours_value_description">Default: 6 hours. Range: 1–168.</string>
     <string name="settings_pi_extensions">Extensions</string>
+    <string name="settings_catalog_unavailable">Could not read the extension catalog. Please try again later.</string>
     <string name="settings_pi_extensions_count_configured">%1$d installed</string>
     <string name="settings_pi_extensions_warning">Extension packages can modify the Pi agent and Aether’s Android UI or app logic. They run as trusted code with broad access to the agent, app host, runtimes, and workspace.</string>
     <string name="settings_script_extension_errors_title">Script extension errors</string>

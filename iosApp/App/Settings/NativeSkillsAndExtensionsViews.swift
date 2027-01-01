@@ -128,7 +128,7 @@ struct NativeExtensionsOverview: View {
             statusSection
             if tab == 0 {
                 if installed.isEmpty && operation.isEmpty && model.string(model.piExtensions, "installedError").isEmpty {
-                    ContentUnavailableView(model.text("No Pi extensions installed", "尚未安装 Pi Extension"), systemImage: "shippingbox")
+                    ContentUnavailableView(model.text("No Pi extensions installed", "尚未安装扩展"), systemImage: "shippingbox")
                 }
                 ForEach(installed, id: \.nativeID) { item in
                     Section {
@@ -160,14 +160,14 @@ struct NativeExtensionsOverview: View {
                 }
             } else {
                 if catalog.isEmpty && catalogError.isEmpty {
-                    HStack { Spacer(); ProgressView(); Text(model.text("Loading extensions...", "正在加载 Extensions...")); Spacer() }
+                    HStack { Spacer(); ProgressView(); Text(model.text("Loading extensions...", "正在加载扩展…")); Spacer() }
                 } else if !catalogError.isEmpty && catalog.isEmpty {
                     Section {
                         Text(catalogError).foregroundStyle(.secondary)
                         Button(model.text("Retry", "重试")) { model.perform("pi_extensions_discover") }
                     }
                 } else if filteredCatalog.isEmpty {
-                    ContentUnavailableView(model.text("No extensions found", "未找到 Extension"), systemImage: "magnifyingglass")
+                    ContentUnavailableView(model.text("No extensions found", "未找到匹配的扩展或技能"), systemImage: "magnifyingglass")
                 } else {
                     ForEach(Array(filteredCatalog.prefix(40)), id: \.nativeID) { item in
                         NavigationLink {
@@ -185,18 +185,27 @@ struct NativeExtensionsOverview: View {
             }
         }
         .searchable(text: $search)
-        .navigationTitle(model.text("Pi Extensions", "Pi Extensions"))
+        .navigationTitle(model.text("Pi Extensions", "扩展"))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(tab == 1)
         .toolbar {
+            if tab == 1 {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        if !search.isEmpty { search = "" } else { tab = 0 }
+                    } label: { Label(model.text("Back", "返回"), systemImage: "chevron.backward") }
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { model.perform("pi_extension_import") } label: { Image(systemName: "square.and.arrow.down") }
                     .accessibilityLabel(model.text("Import Extension", "导入 Extension"))
-                Button { model.perform("pi_extensions_refresh") } label: { Image(systemName: "arrow.clockwise") }
+                Button { model.perform(tab == 1 ? "pi_extensions_discover" : "pi_extensions_refresh") } label: { Image(systemName: "arrow.clockwise") }
+                    .disabled(!operation.isEmpty)
                     .accessibilityLabel(model.text("Refresh", "刷新"))
             }
         }
-        .task(id: tab) {
-            if tab == 1 && catalog.isEmpty && operation.isEmpty {
+        .task(id: "\(tab):\(operation)") {
+            if tab == 1 && operation.isEmpty && catalog.isEmpty && catalogError.isEmpty {
                 model.perform("pi_extensions_discover")
             }
         }
