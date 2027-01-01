@@ -4,9 +4,12 @@ import java.net.URI
 import java.time.Instant
 import org.json.JSONObject
 
-internal enum class QuotaWindow(val apiKey: String) {
-    FiveHours("rolling"), Week("weekly"), Month("monthly"),
-}
+internal val QuotaWindow.apiKey: String
+    get() = when (this) {
+        QuotaWindow.FiveHours -> "rolling"
+        QuotaWindow.Week -> "weekly"
+        QuotaWindow.Month -> "monthly"
+    }
 
 internal data class ProviderQuotaMeter(val remaining: Int, val resetsAt: Instant?)
 

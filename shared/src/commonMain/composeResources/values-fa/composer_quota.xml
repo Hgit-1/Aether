@@ -1,0 +1,13 @@
+<resources>
+    <string name="composer_quota_reset">بازنشانی %1$s</string>
+    <string name="composer_quota_pending">در انتظار</string>
+    <string name="composer_quota_checked">به‌روزرسانی %1$s</string>
+    <string name="composer_quota_remaining">%1$s باقی‌مانده</string>
+    <string name="composer_quota_pace">سرعت مصرف: %1$s</string>
+    <string name="composer_quota_normal">عادی</string>
+    <string name="composer_quota_fast">سریع</string>
+    <string name="composer_quota_too_fast">بسیار سریع</string>
+    <string name="composer_quota_exhausted">سهمیه تمام شده</string>
+    <string name="composer_quota_unknown">نامشخص</string>
+    <string name="composer_quota_loading">در حال بررسی…</string>
+</resources>

@@ -1,23 +1,15 @@
 package com.zhousl.aether.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zhousl.aether.data.*
 import com.zhousl.aether.shared.resources.*
@@ -33,7 +25,6 @@ fun CodexUsageButton(account: LlmProviderConfig?) {
         val initial = remember(account.id, account.oauthCredentialJson) {
             cachedCodexWindows(account, platformCurrentTimeMillis())
         }
-        var open by remember { mutableStateOf(false) }
         var refresh by remember { mutableIntStateOf(0) }
         var busy by remember { mutableStateOf(initial == null) }
         var failed by remember { mutableStateOf(false) }
@@ -88,62 +79,29 @@ fun CodexUsageButton(account: LlmProviderConfig?) {
         val title = stringResource(Res.string.codex_remaining)
         val unknown = stringResource(Res.string.codex_unavailable)
         val description = "$title: ${labels.joinToString().ifEmpty { unknown }}"
-        val palette = MaterialTheme.colorScheme
-        IconButton(onClick = {
+        val segments = codexQuotaSegments(valid, now)
+        ComposerQuotaAnchor(description, segments, onOpen = {
             now = platformCurrentTimeMillis()
             if (!busy && (now - checked >= 300_000 || windows.any { it.resetAt <= now })) refresh++
             linkFailed = false
-            open = true
-        }, modifier = Modifier.size(44.dp).semantics { contentDescription = description }) {
-            if (valid.isEmpty()) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text("—", color = palette.onSurfaceVariant)
-            } else Canvas(Modifier.size(26.dp)) {
-                valid.forEachIndexed { index, meter ->
-                    val inset = (2 + index * 4).dp.toPx()
-                    val diameter = size.minDimension - 2 * inset
-                    val stroke = Stroke(width = 2.6.dp.toPx())
-                    val tint = quotaColor(meter.remaining, index, palette)
-                    drawCircle(tint.copy(alpha = 0.20f), diameter / 2, style = stroke)
-                    drawArc(tint, -90f, 3.6f * meter.remaining, false, Offset(inset, inset), Size(diameter, diameter), style = stroke)
-                }
-            }
-        }
-        if (open) {
-            AlertDialog(
-                onDismissRequest = { open = false },
-                title = { Text(title) },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(account.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        valid.forEachIndexed { index, window ->
-                            Text(labels[index], style = MaterialTheme.typography.titleMedium)
-                            LinearProgressIndicator(
-                                progress = { (window.remaining / 100f).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = quotaColor(window.remaining, index, palette),
-                            )
-                            val mins = (window.resetAt - now + 59_999) / 60_000
-                            Text(
-                                if (mins >= 1440) stringResource(
-                                    Res.string.codex_reset_days, (mins / 1440).toInt(), ((mins % 1440) / 60).toInt(),
-                                ) else stringResource(Res.string.codex_reset, (mins / 60).toInt(), (mins % 60).toInt()),
-                            )
-                        }
-                        if (checked > 0 && valid.isNotEmpty()) Text(stringResource(Res.string.codex_age,
-                            ((now - checked).coerceAtLeast(0) / 60_000).toInt()), style = MaterialTheme.typography.bodySmall)
-                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else if (valid.isEmpty()) Text(unknown)
-                        else if (failed) Text(stringResource(Res.string.codex_stale), color = palette.error)
-                        TextButton(onClick = {
-                            linkFailed = runCatching { uri.openUri("https://chatgpt.com/codex/settings/usage") }.isFailure
-                        }) { Text(stringResource(Res.string.codex_dashboard)) }
-                        if (linkFailed) Text("https://chatgpt.com/codex/settings/usage")
-                    }
+        }) { close ->
+            val dashboard = "https://chatgpt.com/codex/settings/usage"
+            CompactComposerQuota(
+                title = account.name.ifBlank { "Codex" },
+                segments = segments,
+                checkedAt = checked.takeIf { it > 0L },
+                busy = busy,
+                error = when {
+                    busy -> null
+                    valid.isEmpty() -> unknown
+                    failed -> stringResource(Res.string.codex_stale)
+                    else -> null
                 },
-                dismissButton = { TextButton(enabled = !busy, onClick = { refresh++ }) { Text(stringResource(Res.string.common_refresh)) } },
-                confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(Res.string.common_close)) } },
+                refresh = { if (!busy) refresh++ },
+                close = close,
+                openDashboard = { linkFailed = runCatching { uri.openUri(dashboard) }.isFailure },
             )
+            if (linkFailed) Text(dashboard, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

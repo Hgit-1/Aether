@@ -19,6 +19,24 @@ class AndroidComposerControlsTest {
         )
     }
 
+    @Test fun quotaPopupTracksTheEndOfItsButtonAboveTheComposer() {
+        val quota = ComposerPopupAboveAnchor(gapPx = 6, alignEnd = true)
+        val screen = IntSize(360, 800)
+        val popup = IntSize(216, 160)
+        assertEquals(
+            IntOffset(83, 534),
+            quota.calculatePosition(IntRect(256, 700, 299, 744), screen, LayoutDirection.Ltr, popup),
+        )
+        assertEquals(
+            IntOffset(61, 534),
+            quota.calculatePosition(IntRect(61, 700, 104, 744), screen, LayoutDirection.Rtl, popup),
+        )
+        assertEquals(
+            IntOffset(0, 0),
+            quota.calculatePosition(IntRect(80, 130, 123, 174), screen, LayoutDirection.Ltr, popup),
+        )
+    }
+
     @Test fun popupStaysInSmallVisibleWindowAndRespectsRtl() {
         val anchor = IntRect(115, 240, 295, 282)
         assertEquals(

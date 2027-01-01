@@ -1,21 +1,14 @@
 package com.zhousl.aether.ui
 
 import android.content.Context
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -27,10 +20,7 @@ import androidx.compose.ui.semantics.Role
 import com.zhousl.aether.ui.theme.AetherOnSurface
 import com.zhousl.aether.ui.theme.AetherOnSurfaceVariant
 import com.zhousl.aether.ui.theme.AetherSurface
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
@@ -49,13 +39,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,7 +49,6 @@ import com.zhousl.aether.aetherRuntime
 import com.zhousl.aether.data.LlmProviderConfig
 import com.zhousl.aether.data.ProviderAuthMethod
 import java.math.BigDecimal
-import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -228,7 +210,15 @@ internal fun OpenCodeQuotaCard(
         })
     }
     if (onClose != null) {
-        CompactOpenCodeQuota(displayed, now, busy, errorLabel, refresh, onClose)
+        CompactComposerQuota(
+            title = "OpenCode Go",
+            segments = displayed.composerSegments(now),
+            checkedAt = displayed.lastRefresh?.toEpochMilli(),
+            busy = busy,
+            error = errorLabel,
+            refresh = refresh,
+            close = onClose,
+        )
         return
     }
     SettingsCardGroup {
@@ -267,95 +257,6 @@ internal fun OpenCodeQuotaCard(
             }
             displayed.lastRefresh?.let { Text(stringResource(R.string.provider_quota_updated_at, formatter.format(it)), style = MaterialTheme.typography.bodySmall) }
             errorLabel?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        }
-    }
-}
-
-@Composable
-private fun CompactOpenCodeQuota(
-    snapshot: OpenCodeQuotaSnapshot,
-    now: Instant,
-    busy: Boolean,
-    error: String?,
-    refresh: () -> Unit,
-    close: () -> Unit,
-) {
-    val metaColor = com.zhousl.aether.ui.theme.AetherOnSurfaceVariant
-    val ink = com.zhousl.aether.ui.theme.AetherOnSurface
-    val resetFormatter = remember {
-        DateTimeFormatter.ofPattern("M/d HH:mm").withZone(ZoneId.systemDefault())
-    }
-    val checkedFormatter = remember {
-        DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
-    }
-    val windows = QuotaWindow.entries.filter { it != QuotaWindow.Month || it in snapshot.meters }
-    val overall = overallComposerQuotaPace(windows.map { composerQuotaPace(it, snapshot.currentMeter(it, now), now) })
-    Column {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("OpenCode Go", Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = refresh, enabled = !busy, modifier = Modifier.size(40.dp)) {
-                if (busy) {
-                    val loading = stringResource(R.string.provider_quota_loading)
-                    CircularProgressIndicator(
-                    modifier = Modifier.size(15.dp).semantics { contentDescription = loading },
-                    strokeWidth = 1.5.dp,
-                    )
-                } else Icon(Icons.Rounded.Refresh, stringResource(R.string.provider_quota_refresh),
-                    Modifier.size(17.dp), tint = metaColor)
-            }
-            IconButton(onClick = close, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Rounded.Close, stringResource(R.string.chat_quota_close),
-                    Modifier.size(16.dp), tint = metaColor)
-            }
-        }
-        windows.forEach { window ->
-            val current = snapshot.currentMeter(window, now)
-            val label = stringResource(window.label)
-            val available = current?.let { stringResource(R.string.provider_quota_remaining, it.remaining) }
-                ?: stringResource(R.string.provider_quota_unknown)
-            val reset = current?.resetsAt?.let {
-                stringResource(R.string.provider_quota_reset_at, resetFormatter.format(it))
-            } ?: stringResource(R.string.provider_quota_pending_short)
-            val pace = composerQuotaPace(window, current, now)
-            val trackColor = ink.copy(alpha = if (pace == ComposerQuotaPace.Exhausted) .40f else .12f)
-            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.width(28.dp), color = ink, style = MaterialTheme.typography.labelMedium)
-                    Text(current?.let { "${it.remaining}%" } ?: "—",
-                        Modifier.width(39.dp).semantics { contentDescription = available },
-                        color = ink, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End,
-                        style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    Text(reset, Modifier.weight(1f).padding(start = 7.dp), color = metaColor,
-                        style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                val fraction = (current?.remaining ?: 0) / 100f
-                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)).background(trackColor)
-                    .then(if (current == null) Modifier else Modifier.semantics {
-                        contentDescription = label
-                        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                    })) {
-                    if (fraction > 0f) Box(Modifier.fillMaxWidth(fraction).height(3.dp)
-                        .clip(RoundedCornerShape(50)).background(composerQuotaColor(pace)))
-                }
-            }
-        }
-        HorizontalDivider(Modifier.padding(top = 3.dp, bottom = 5.dp), color = ink.copy(alpha = .12f))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.chat_quota_pace_summary, stringResource(overall.label)),
-                Modifier.weight(1f), color = metaColor, style = MaterialTheme.typography.labelSmall)
-            snapshot.lastRefresh?.let {
-                Text(
-                    stringResource(R.string.provider_quota_checked_short, checkedFormatter.format(it)),
-                    color = metaColor, style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-        error?.let {
-            Text(it, Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.labelSmall)
         }
     }
 }

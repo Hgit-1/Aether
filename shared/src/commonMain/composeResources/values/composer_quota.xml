@@ -1,0 +1,13 @@
+<resources>
+    <string name="composer_quota_reset">Resets %1$s</string>
+    <string name="composer_quota_pending">Pending</string>
+    <string name="composer_quota_checked">Checked %1$s</string>
+    <string name="composer_quota_remaining">%1$s left</string>
+    <string name="composer_quota_pace">Usage pace: %1$s</string>
+    <string name="composer_quota_normal">Normal</string>
+    <string name="composer_quota_fast">Fast</string>
+    <string name="composer_quota_too_fast">Too fast</string>
+    <string name="composer_quota_exhausted">Quota exhausted</string>
+    <string name="composer_quota_unknown">Unknown</string>
+    <string name="composer_quota_loading">Checking…</string>
+</resources>

@@ -1,0 +1,13 @@
+<resources>
+    <string name="composer_quota_reset">Сброс %1$s</string>
+    <string name="composer_quota_pending">Ожидание</string>
+    <string name="composer_quota_checked">Обновлено %1$s</string>
+    <string name="composer_quota_remaining">Осталось %1$s</string>
+    <string name="composer_quota_pace">Расход: %1$s</string>
+    <string name="composer_quota_normal">нормальный</string>
+    <string name="composer_quota_fast">быстрый</string>
+    <string name="composer_quota_too_fast">слишком быстрый</string>
+    <string name="composer_quota_exhausted">лимит исчерпан</string>
+    <string name="composer_quota_unknown">неизвестно</string>
+    <string name="composer_quota_loading">Проверка…</string>
+</resources>

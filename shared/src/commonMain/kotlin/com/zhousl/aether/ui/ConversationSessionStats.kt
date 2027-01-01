@@ -75,12 +75,18 @@ fun ConversationSessionStatsRow(stats: ConversationSessionStats) {
     val rate = stats.tokensPerSecond?.let(::formatSharedDecimal) ?: "-"
     val tokens = stats.totalTokens?.let(::formatCompactTokenCount) ?: "-"
     val cache = stats.cacheHitRate?.let(::formatSharedPercent) ?: "-"
-    val tint = AetherOnSurfaceVariant.copy(alpha = 0.72f)
-    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
+    val tint = AetherOnSurfaceVariant.copy(alpha = 0.88f)
+    val style = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 10.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+    )
 
     @Composable
-    fun Segment(icon: ImageVector, text: String) {
+    fun Segment(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
         Row(
+            modifier = modifier,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -99,25 +105,32 @@ fun ConversationSessionStatsRow(stats: ConversationSessionStats) {
             LucideIcons.RotateCcw,
             stringResource(Res.string.chat_stats_turns_steps, stats.turns, stats.steps, rate),
         )
-        Segment(
-            LucideIcons.ChartNoAxesColumn,
-            stringResource(Res.string.chat_stats_tokens_cache, tokens, cache),
-        )
-        stats.contextPercent?.let { percent ->
-            val contextLabel = stringResource(Res.string.chat_context_percent, "$percent%")
-            Row(
-                modifier = Modifier.clearAndSetSemantics { contentDescription = contextLabel },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                CircularProgressIndicator(
-                    progress = { percent.coerceIn(0, 100) / 100f },
-                    modifier = Modifier.size(11.dp),
-                    color = tint,
-                    trackColor = AetherOnSurfaceVariant.copy(alpha = 0.18f),
-                    strokeWidth = 1.5.dp,
-                )
-                Text("$percent%", style = style, color = tint)
+        // Wrap usage as a unit. Reserve space for the gauge even at large font scales.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Segment(
+                LucideIcons.ChartNoAxesColumn,
+                stringResource(Res.string.chat_stats_tokens_cache, tokens, cache),
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            stats.contextPercent?.let { percent ->
+                val contextLabel = stringResource(Res.string.chat_context_percent, "$percent%")
+                Row(
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = contextLabel },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    CircularProgressIndicator(
+                        progress = { percent.coerceIn(0, 100) / 100f },
+                        modifier = Modifier.size(11.dp),
+                        color = tint,
+                        trackColor = AetherOnSurfaceVariant.copy(alpha = 0.18f),
+                        strokeWidth = 1.5.dp,
+                    )
+                    Text("$percent%", style = style, color = tint)
+                }
             }
         }
     }

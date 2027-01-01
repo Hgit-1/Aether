@@ -1,0 +1,13 @@
+<resources>
+    <string name="composer_quota_reset">%1$s 重置</string>
+    <string name="composer_quota_pending">待刷新</string>
+    <string name="composer_quota_checked">更新 %1$s</string>
+    <string name="composer_quota_remaining">剩余 %1$s</string>
+    <string name="composer_quota_pace">消耗速度：%1$s</string>
+    <string name="composer_quota_normal">合理</string>
+    <string name="composer_quota_fast">较快</string>
+    <string name="composer_quota_too_fast">过快</string>
+    <string name="composer_quota_exhausted">额度已用尽</string>
+    <string name="composer_quota_unknown">未知</string>
+    <string name="composer_quota_loading">查询中…</string>
+</resources>

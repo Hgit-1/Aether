@@ -30,41 +30,73 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [30], application = Application::class, qualifiers = "en-w320dp-h640dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ConversationSessionStatsLayoutTest {
+    private val longSession = ConversationSessionStats(11, 416, 1015.5, 19_000_000, 0.938, 100)
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w360dp-h640dp-mdpi")
+    fun chineseLongSessionFitsOnOneLine() {
+        val centers = measureStats(longSession, width = 360, fontScale = 1f)
+        assertEquals(centers.getValue("100%"), centers.centerOf("1015.5 tok/s"), 1f)
+        assertEquals(centers.getValue("100%"), centers.centerOf("93.8%"), 1f)
+    }
+
+    @Test
+    fun wrappedUsageKeepsContextBesideCache() {
+        val centers = measureStats(longSession, width = 280, fontScale = 1f)
+        assertTrue(centers.centerOf("1015.5 tok/s") < centers.centerOf("93.8%"))
+        assertEquals(centers.centerOf("93.8%"), centers.getValue("100%"), 1f)
+    }
+
     @Test
     fun narrowScreenAndLargeTextKeepAllStatisticsVisible() {
+        val centers = measureStats(
+            ConversationSessionStats(1, 6, 104.5, 694_200, 0.649, 100),
+            width = 320,
+            fontScale = 2f,
+        )
+        val texts = centers.keys
+        assertTrue(texts.toString(), texts.any { "104.5 tok/s" in it })
+        assertTrue(texts.toString(), texts.any { "694.2K" in it && "64.9%" in it })
+        assertTrue(texts.toString(), "100% full context" in texts)
+        assertEquals(centers.centerOf("64.9%"), centers.getValue("100%"), 1f)
+    }
+
+    private fun Map<String, Float>.centerOf(part: String) = entries.single { part in it.key }.value
+
+    private fun measureStats(
+        stats: ConversationSessionStats,
+        width: Int,
+        fontScale: Float,
+    ): Map<String, Float> {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
             val activity = controller.get()
             val view = ComposeView(activity)
             activity.setContentView(view)
             view.setContent {
-                CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
-                    MaterialTheme {
-                        ConversationSessionStatsRow(
-                            ConversationSessionStats(1, 6, 104.5, 694_200, 0.649, 100),
-                        )
-                    }
+                CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
+                    MaterialTheme { ConversationSessionStatsRow(stats) }
                 }
             }
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
             view.measure(
-                View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.AT_MOST),
             )
             view.layout(0, 0, view.measuredWidth, view.measuredHeight)
             val root = (view.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode
-            val texts = mutableListOf<String>()
+            val centers = mutableMapOf<String, Float>()
             fun checkNode(node: SemanticsNode) {
                 node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.let { getLayout ->
                     val layouts = mutableListOf<TextLayoutResult>()
                     assertTrue(getLayout(layouts))
                     for (layout in layouts) {
                         val text = layout.layoutInput.text.text
-                        texts += text
+                        centers[text] = node.boundsInRoot.center.y
                         // Compose can measure a paragraph at the entire available width even
                         // when its glyphs occupy a much narrower box. Check the rendered lines.
                         val bounds = node.boundsInRoot
-                        assertTrue(text, bounds.left >= 0f && bounds.right <= 320f)
+                        assertTrue(text, bounds.left >= 0f && bounds.right <= width)
                         assertTrue(text, bounds.height >= layout.size.height)
                         assertEquals(text, text.length, layout.getLineEnd(layout.lineCount - 1))
                         for (line in 0 until layout.lineCount) {
@@ -73,14 +105,13 @@ class ConversationSessionStatsLayoutTest {
                         }
                     }
                 }
-                node.config.getOrNull(SemanticsProperties.ContentDescription)?.let { texts.addAll(it) }
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.forEach {
+                    centers[it] = node.boundsInRoot.center.y
+                }
                 node.children.forEach(::checkNode)
             }
             checkNode(root)
-            assertTrue(texts.toString(), texts.any { "104.5 tok/s" in it })
-            assertTrue(texts.toString(), texts.any { "694.2K" in it && "64.9%" in it })
-            assertTrue(texts.toString(), "100%" in texts)
-            assertTrue(texts.toString(), "100% full context" in texts)
+            return centers
         } finally {
             controller.pause().stop().destroy()
         }
