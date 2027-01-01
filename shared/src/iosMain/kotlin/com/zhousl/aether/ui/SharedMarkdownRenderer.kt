@@ -142,14 +142,30 @@ internal fun SharedMarkdownTextContent(
     ) {
         blocks.forEach { block ->
             when (block) {
-                is SharedMarkdownTextBlock.Paragraph -> SharedMarkdownRichTextBlock(
-                    text = block.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = AetherOnSurface,
-                    onOpenLink = onOpenLink,
-                    variant = SharedMarkdownHtmlTextVariant.Paragraph,
-                    fadeSpan = fadeSpan,
-                )
+                is SharedMarkdownTextBlock.Paragraph -> {
+                    val raw = block.text.text
+                    if (raw.trimStart().startsWith("{") && isInteractiveAnswerPayload(raw, closed = false)) {
+                        InteractiveAnswerFence(raw, closed = false) {
+                            SharedMarkdownRichTextBlock(
+                                text = block.text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = AetherOnSurface,
+                                onOpenLink = onOpenLink,
+                                variant = SharedMarkdownHtmlTextVariant.Paragraph,
+                                fadeSpan = fadeSpan,
+                            )
+                        }
+                    } else {
+                        SharedMarkdownRichTextBlock(
+                            text = block.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = AetherOnSurface,
+                            onOpenLink = onOpenLink,
+                            variant = SharedMarkdownHtmlTextVariant.Paragraph,
+                            fadeSpan = fadeSpan,
+                        )
+                    }
+                }
                 is SharedMarkdownTextBlock.Heading -> SharedMarkdownRichTextBlock(
                     text = block.text,
                     style = when (block.level) {
@@ -184,32 +200,38 @@ internal fun SharedMarkdownTextContent(
                     onOpenLink = onOpenLink,
                     fadeSpan = fadeSpan,
                 )
-                is SharedMarkdownTextBlock.CodeFence -> if (block.language.equals("aether-ui", ignoreCase = true)) {
-                    InteractiveAnswerFence(block.code.text, block.closed) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth()
-                                .streamingBlockReveal(block.code.sourceOffset)
-                                .background(AetherSurfaceHigh, RoundedCornerShape(18.dp))
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                        ) {
-                            Text(
-                                text = sharedPlainMarkdownText(block.code, fadeSpan),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                color = AetherOnSurface,
-                            )
+                is SharedMarkdownTextBlock.CodeFence -> {
+                    val language = block.language.trim().lowercase()
+                    if (isInteractiveAnswerFenceLanguage(language) ||
+                        (isInteractiveJsonFenceLanguage(language) &&
+                            isInteractiveAnswerPayload(block.code.text, block.closed))
+                    ) {
+                        InteractiveAnswerFence(block.code.text, block.closed) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth()
+                                    .streamingBlockReveal(block.code.sourceOffset)
+                                    .background(AetherSurfaceHigh, RoundedCornerShape(18.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = sharedPlainMarkdownText(block.code, fadeSpan),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                    color = AetherOnSurface,
+                                )
+                            }
                         }
+                    } else Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .streamingBlockReveal(block.code.sourceOffset)
+                            .background(AetherSurfaceHigh, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = sharedPlainMarkdownText(block.code, fadeSpan),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            color = AetherOnSurface,
+                        )
                     }
-                } else Box(
-                    modifier = Modifier.fillMaxWidth()
-                        .streamingBlockReveal(block.code.sourceOffset)
-                        .background(AetherSurfaceHigh, RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    Text(
-                        text = sharedPlainMarkdownText(block.code, fadeSpan),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = AetherOnSurface,
-                    )
                 }
                 SharedMarkdownTextBlock.Rule -> HorizontalDivider(color = AetherOutlineSoft)
             }

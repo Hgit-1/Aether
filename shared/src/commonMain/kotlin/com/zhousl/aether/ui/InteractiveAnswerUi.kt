@@ -242,7 +242,7 @@ fun InteractiveAnswerScope(message: String, streaming: Boolean = false, content:
 fun InteractiveAnswerFence(raw: String, closed: Boolean, fallback: @Composable () -> Unit) {
     val message = LocalAnswerMessage.current
     val store = LocalAnswerStore.current
-    if (message == null || store == null || raw.length > 24576) { fallback(); return }
+    if (message == null || store == null || raw.length > MaxInteractiveAnswerChars) { fallback(); return }
     val spec = remember(raw, closed) { if (closed) parseAnswerSpec(raw) else parsePartialAnswerSpec(raw) }
     if (spec == null) {
         if (!closed && LocalAnswerStreaming.current) {

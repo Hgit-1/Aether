@@ -292,7 +292,14 @@ internal fun MarkdownContentBody(
                 blocks.forEach { block ->
                     when (block) {
                         is MarkdownBlock.Paragraph -> {
-                            MarkdownParagraph(block.text, color, onLinkClick, fadeSpan)
+                            val raw = block.text.text
+                            if (raw.trimStart().startsWith("{") && isInteractiveAnswerPayload(raw, closed = false)) {
+                                InteractiveAnswerFence(raw, closed = false) {
+                                    MarkdownParagraph(block.text, color, onLinkClick, fadeSpan)
+                                }
+                            } else {
+                                MarkdownParagraph(block.text, color, onLinkClick, fadeSpan)
+                            }
                         }
 
                         is MarkdownBlock.Heading -> {
@@ -316,7 +323,11 @@ internal fun MarkdownContentBody(
                         }
 
                         is MarkdownBlock.CodeFence -> {
-                            if (block.language.equals("aether-ui", ignoreCase = true)) {
+                            val language = block.language.trim().lowercase()
+                            if (isInteractiveAnswerFenceLanguage(language) ||
+                                (isInteractiveJsonFenceLanguage(language) &&
+                                    isInteractiveAnswerPayload(block.code.text, block.closed))
+                            ) {
                                 InteractiveAnswerFence(block.code.text, block.closed) {
                                     MarkdownCodeFence(block.code, fadeSpan)
                                 }

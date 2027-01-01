@@ -206,6 +206,24 @@ class InteractiveAnswerTest {
         assertNull(parseAnswerSpec("""{"id":"x","title":"x","cards":[{"back":"b"}]}"""))
     }
 
+    @Test fun acceptsJsonFenceRawPayloadAreaAliasAndNullableSeries() {
+        val payload = """{"id":"nvda","title":"走势","metrics":[{"label":"最新收盘","expr":"134.85","unit":"USD"}],"plot":{"type":"area","x":[2017.0,2026.0],"series":[{"name":"price","values":[1,null,3]}]}}"""
+        assertTrue(isInteractiveAnswerPayload(payload, closed = true))
+        assertTrue(isInteractiveAnswerPayload(payload, closed = false))
+        assertTrue(isInteractiveAnswerFenceLanguage("aether-ui"))
+        assertTrue(isInteractiveAnswerFenceLanguage("AETHER_UI"))
+        assertTrue(isInteractiveJsonFenceLanguage("json"))
+        assertTrue(isInteractiveJsonFenceLanguage(""))
+        assertFalse(isInteractiveAnswerFenceLanguage("json"))
+        val spec = assertNotNull(parseAnswerSpec(payload))
+        assertEquals("line", spec.plot?.type)
+        assertTrue(spec.plot!!.sample(DoubleArray(0)).single()[1].y.isNaN())
+        assertFalse(isInteractiveAnswerPayload("""{"foo":"bar"}""", closed = true))
+        val padded = """{"id":"big","title":"Big","metrics":[{"label":"x","expr":"1"}],"padding":"${"a".repeat(30000)}"}"""
+        assertNotNull(parseAnswerSpec(padded))
+        assertNull(parseAnswerSpec(padded.replace("a".repeat(30000), "a".repeat(70000))))
+    }
+
     @Test fun rejectsMalformedSpecializedFieldsAndFormatsTimer() {
         assertEquals("01:05", formatAnswerTimer(65_000L))
         assertEquals("1:01:01", formatAnswerTimer(3_661_000L))

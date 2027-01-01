@@ -23,6 +23,7 @@ Fields (only id and title are required; include at least one content section; lo
 Math in expr: control ids, pi, + - * / ^ (), sin cos tan sqrt abs exp log (radians), x in plots, t only when animate is true.
 """
 
+internal const val MaxInteractiveAnswerChars = 65536
 internal enum class AnswerControlKind { Slider, Number, Choice }
 
 internal data class AnswerControl(
@@ -125,7 +126,7 @@ private val answerIdentifier = Regex("[a-zA-Z][a-zA-Z0-9_]{0,31}")
 
 // Limit nesting before parsing, including on native targets with small stacks.
 private fun safeAnswerSize(raw: String): Boolean {
-    if (raw.length !in 2..24576) return false
+    if (raw.length !in 2..MaxInteractiveAnswerChars) return false
     var depth = 0
     var quoted = false
     var escaped = false
@@ -149,7 +150,7 @@ internal fun parseAnswerSpec(raw: String): AnswerSpec? {
 
 /** Stream an open fence only when its complete prefix already forms a valid component. */
 internal fun parsePartialAnswerSpec(raw: String): AnswerSpec? {
-    if (raw.length !in 2..24576) return null
+    if (raw.length !in 2..MaxInteractiveAnswerChars) return null
     val full = StringBuilder(raw)
     var quoted = false
     var escaped = false
@@ -176,6 +177,22 @@ internal fun parsePartialAnswerSpec(raw: String): AnswerSpec? {
     return try { decodeAnswer(Json.parseToJsonElement(closed).jsonObject) } catch (_: IllegalArgumentException) { null }
     catch (_: IllegalStateException) { null }
 }
+
+/** Accept common fence spellings models emit for the same payload. */
+fun isInteractiveAnswerFenceLanguage(language: String): Boolean {
+    val normalized = language.trim().lowercase().substringBefore(' ').substringBefore('{')
+    return normalized in setOf("aether-ui", "aether_ui", "aetherui")
+}
+
+/** JSON and unlabeled fences may contain an interactive answer; only valid payloads are rendered. */
+fun isInteractiveJsonFenceLanguage(language: String): Boolean {
+    val normalized = language.trim().lowercase().substringBefore(' ').substringBefore('{')
+    return normalized in setOf("", "json", "json5")
+}
+
+/** True only when the payload already parses into a safe interactive component. */
+fun isInteractiveAnswerPayload(raw: String, closed: Boolean = true): Boolean =
+    if (closed) parseAnswerSpec(raw) != null else parsePartialAnswerSpec(raw) != null
 
 private fun decodeAnswer(root: JsonObject): AnswerSpec {
     val id = root.text("id", "visual", 48)
@@ -211,7 +228,13 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
         AnswerMetric(row.text("label"), AnswerExpression(row.text("expr", max = 240), names), row.text("unit", "", 20))
     }
     val plot = root["plot"]?.jsonObject?.let { data ->
-        val type = data.text("type", "line")
+        val requestedType = data.text("type", "line").lowercase()
+        val type = when (requestedType) {
+            "area" -> "line"
+            "column" -> "bar"
+            "doughnut", "donut" -> "pie"
+            else -> requestedType
+        }
         require(type in setOf("line", "scatter", "bar", "pie"))
         val domain = data.list("x", 2).map { it.number() }.ifEmpty { listOf(-10.0, 10.0) }
         require(domain.size == 2 && domain[1] > domain[0])
@@ -221,7 +244,9 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
         val labels = data.strings("labels", 120)
         val lines = data.list("series", if (type == "pie") 1 else 4).mapIndexed { i, entry ->
             val line = entry.jsonObject
-            val values = line.list("values", if (type == "pie") 20 else 120).map { it.number() }
+            val values = line.list("values", if (type == "pie") 20 else 120).map { element ->
+                if (element is JsonNull) Double.NaN else element.number()
+            }
             val xs = line.list("xs", 120).map { it.number() }
             val expr = line["expr"]?.let { AnswerExpression(line.text("expr", max = 240), names, true, animate) }
             val xExpr = line["xExpr"]?.let { AnswerExpression(line.text("xExpr", max = 240), names, true, animate) }
