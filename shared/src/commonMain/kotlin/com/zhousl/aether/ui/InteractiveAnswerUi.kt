@@ -165,7 +165,7 @@ internal class AnswerState(initial: AnswerSpec) {
             lines.forEachIndexed { i, line ->
                 if (i !in hidden) {
                     val index = if (selected >= 0) selected else (line.lastIndex * frame / 120)
-                    line.getOrNull(index)?.let { p ->
+                    (line.getOrNull(index) ?: line.lastOrNull())?.let { p ->
                         val label = chart.labels.getOrNull(index) ?: answerNumber(p.x)
                         appendLine("${chart.series[i].name} · $label: ${answerNumber(p.y)}")
                     }

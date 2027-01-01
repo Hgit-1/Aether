@@ -40,8 +40,9 @@ internal class AnswerGeometry(val lines: List<List<AnswerPoint>>, val type: Stri
     val left = points.minOfOrNull { it.x } ?: 0.0
     val right = points.maxOfOrNull { it.x } ?: 0.0
     val pieTotal = if (type == "pie") lines.first().sumOf { it.y } else 0.0
+    val maxIndex: Int get() = lines.maxOfOrNull { it.lastIndex } ?: 0
     fun x(p: AnswerPoint): Float = when {
-        type == "bar" -> ((p.x + .5) / lines.first().size).toFloat()
+        type == "bar" -> ((p.x + .5) / (lines.maxOfOrNull { it.size } ?: 1)).toFloat()
         left == right -> .5f
         else -> ((p.x - left) / (right - left)).toFloat()
     }
@@ -92,7 +93,7 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
     val grid = ink.copy(alpha = .10f)
     val hidden = state.hidden
     val selected = state.selected
-    val maxIndex = g.lines.first().lastIndex
+    val maxIndex = g.maxIndex
     val last = if (plot.animate && !plot.usesTime && !pie) maxIndex * state.frame / 120 else maxIndex
     fun name(i: Int) = plot.labels.getOrNull(i) ?: (i + 1).toString()
     fun color(i: Int) = if (!pie || i < palette.size) palette[i] else Color.hsl((i * 137.5f) % 360f, .57f, .52f)
@@ -101,7 +102,7 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
         append(plot.xLabel)
         g.lines.forEachIndexed { i, series ->
             if (i !in hidden) {
-                val point = series[current]
+                val point = series.getOrNull(current) ?: series.lastOrNull() ?: return@forEachIndexed
                 append("  ${if (pie) name(current) else plot.series[i].name}: ${answerNumber(point.y)}")
             }
         }
@@ -149,7 +150,8 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
             val path = Path()
             var connected = false
             val thickness = w / series.size * .78f / lines
-            for (j in 0..last) {
+            val seriesLast = minOf(last, series.lastIndex)
+            for (j in 0..seriesLast) {
                 val point = series[j]
                 if (!point.drawable()) { connected = false; continue }
                 val x = inset + g.x(point) * w
@@ -167,7 +169,7 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
                         if (series.size <= 16) drawCircle(color(i), 2.6.dp.toPx(), Offset(x, y))
                     }
                 }
-                if (j == selected || (plot.animate && j == last && plot.type != "bar")) {
+                if (j == selected || (plot.animate && j == seriesLast && plot.type != "bar")) {
                     drawCircle(color(i).copy(alpha = .20f), 7.dp.toPx(), Offset(x, y))
                     drawCircle(color(i), 4.dp.toPx(), Offset(x, y))
                 }
@@ -177,13 +179,13 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
     }
     if (!pie) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(answerNumber(g.low), style = MaterialTheme.typography.labelSmall, color = meta)
-        val x = g.lines.first()[current].x
+        val x = g.lines.firstOrNull()?.let { it.getOrNull(current) ?: it.lastOrNull() }?.x ?: 0.0
         Text(plot.labels.getOrNull(current) ?: "x = ${answerNumber(x)}", style = MaterialTheme.typography.labelMedium, color = ink)
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val count = if (pie) g.lines.first().size else g.lines.size
         repeat(count) { i ->
-            val point = if (pie) g.lines.first()[i] else g.lines[i][current]
+            val point = if (pie) g.lines.first()[i] else g.lines[i].getOrNull(current) ?: g.lines[i].last()
             val text = if (pie) "${name(i)} · ${answerNumber(point.y)} (${answerNumber(point.y / g.pieTotal * 100)}%)"
                 else "${plot.series[i].name} · ${answerNumber(point.y)}"
             val selectedSeries = if (pie) selected == i else i !in hidden

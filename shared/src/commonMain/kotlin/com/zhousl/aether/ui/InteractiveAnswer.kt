@@ -253,12 +253,14 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
             require((expr != null) == values.isEmpty())
             require(xExpr == null || expr != null)
             require(xs.isEmpty() || (xs.size == values.size && type in setOf("line", "scatter")))
-            require(labels.isEmpty() || labels.size == values.size)
             if (type == "bar" || type == "pie") require(values.isNotEmpty())
             if (type == "pie") require(values.all { it >= 0 } && values.sum() > 0)
             AnswerSeries(line.text("name", (i + 1).toString()), expr, xExpr, values, xs)
         }
-        require(lines.isNotEmpty() && lines.map { it.values.size }.distinct().size == 1)
+        require(lines.isNotEmpty())
+        // Moving averages and other overlays often start later than the primary series.
+        val maxDataLength = lines.filter { it.expr == null }.maxOfOrNull { it.values.size } ?: 0
+        require(labels.isEmpty() || labels.size == maxDataLength)
         AnswerPlot(
             type, lines, labels, data.text("xLabel", ""), domain, animate, timeRange,
             usesTime = lines.any { it.expr?.usesTime == true || it.xExpr?.usesTime == true },

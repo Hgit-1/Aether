@@ -206,6 +206,20 @@ class InteractiveAnswerTest {
         assertNull(parseAnswerSpec("""{"id":"x","title":"x","cards":[{"back":"b"}]}"""))
     }
 
+    @Test fun variableLengthOverlaySeriesRenderWithoutLosingData() {
+        val payload = """{"id":"nvda-longterm","title":"NVDA 十年走势","controls":[{"id":"invest","label":"投入","type":"slider","min":1000,"max":100000,"step":1000,"value":10000,"unit":"$"}],"metrics":[{"label":"年化","expr":"((134.85/2.67)^(1/10)-1)*100","unit":"%"},{"label":"期末价值","expr":"invest*134.85/2.67","unit":"USD"}],"plot":{"type":"line","x":[2017,2027],"xLabel":"年份","animate":true,"series":[{"name":"NVDA 月末收盘","xs":[2017.0,2017.083,2017.167,2017.25],"values":[2.73,2.54,2.72,2.61]},{"name":"12月均线","xs":[2017.0,2017.083,2017.167,2017.25],"values":[1.59,1.73,1.89,2.03]},{"name":"24月均线","xs":[2017.917,2018.0,2018.083],"values":[2.61,2.84,3.06]},{"name":"60月均线","xs":[2020.917,2021.0],"values":[5.1,5.3]}]},"facts":[{"label":"历史最高","value":"$243.37"}],"table":{"columns":["年份","年末收盘","年度涨跌"],"rows":[["2017",4.84,"+81.3%"]]},"timeline":[{"time":"2017–2021","title":"$2.67 → $29.41","detail":"上涨"}],"tabs":[{"label":"怎么读","text":"彩线为月末收盘价。"}],"sections":[{"title":"风险提示","text":"不构成投资建议。"}]}"""
+        val spec = assertNotNull(parseAnswerSpec(payload))
+        val plot = assertNotNull(spec.plot)
+        assertEquals(true, plot.animate)
+        assertEquals(listOf(4, 4, 3, 2), plot.sample(DoubleArray(1) { 10000.0 }).map { it.size })
+        assertEquals(2, spec.metrics.size)
+        assertEquals(134.85 / 2.67 * 10000.0, spec.metrics[1].expr.eval(doubleArrayOf(10000.0)), .01)
+        val geometry = AnswerGeometry(plot.sample(DoubleArray(1) { 10000.0 }), plot.type)
+        assertTrue(geometry.hasPoints)
+        assertEquals(3, geometry.maxIndex)
+        assertEquals("$243.37", spec.facts.single().value)
+    }
+
     @Test fun acceptsJsonFenceRawPayloadAreaAliasAndNullableSeries() {
         val payload = """{"id":"nvda","title":"走势","metrics":[{"label":"最新收盘","expr":"134.85","unit":"USD"}],"plot":{"type":"area","x":[2017.0,2026.0],"series":[{"name":"price","values":[1,null,3]}]}}"""
         assertTrue(isInteractiveAnswerPayload(payload, closed = true))
