@@ -188,11 +188,14 @@ internal fun WorkspaceAlpineTerminalScreen(
     createLaunchSpec: suspend () -> Result<AlpineTerminalLaunchSpec>,
     onClose: () -> Unit,
     runtimeLabel: String = "Alpine",
+    tabTitle: String = "",
+    runtimeKey: String = "",
     onOpenTermux: (() -> Unit)? = null,
     onOpenRuntimeSettings: (() -> Unit)? = null,
 ) {
     AlpineTerminalBody(
         terminal, createLaunchSpec, onClose, workspace = true, runtimeLabel = runtimeLabel,
+        tabTitle = tabTitle, runtimeKey = runtimeKey,
         onOpenTermux = onOpenTermux, onOpenRuntimeSettings = onOpenRuntimeSettings,
     )
 }
@@ -204,6 +207,8 @@ private fun AlpineTerminalBody(
     onBack: () -> Unit,
     workspace: Boolean,
     runtimeLabel: String = "Alpine",
+    tabTitle: String = "",
+    runtimeKey: String = "",
     onOpenTermux: (() -> Unit)? = null,
     onOpenRuntimeSettings: (() -> Unit)? = null,
 ) {
@@ -211,6 +216,7 @@ private fun AlpineTerminalBody(
     val appContext = context.applicationContext
     val launchSpec by rememberUpdatedState(createLaunchSpec)
     var previousProcess by rememberSaveable { mutableStateOf(false) }
+    var lastRuntimeKey by remember { mutableStateOf(runtimeKey) }
     var attempt by remember { mutableIntStateOf(0) }
     var extraKeys by rememberSaveable { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf("") }
@@ -231,6 +237,17 @@ private fun AlpineTerminalBody(
         colorScheme.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND] = terminalBackgroundColor
         colorScheme.mDefaultColors[TextStyle.COLOR_INDEX_FOREGROUND] = terminalTextColor
         colorScheme.setCursorColorForBackground()
+    }
+
+    LaunchedEffect(runtimeKey) {
+        if (workspace && runtimeKey != lastRuntimeKey) {
+            lastRuntimeKey = runtimeKey
+            holder.close()
+            previousProcess = false
+            errorMessage = ""
+            termuxFailure = null
+            attempt++
+        }
     }
 
     LaunchedEffect(holder, attempt) {
@@ -267,7 +284,7 @@ private fun AlpineTerminalBody(
         ),
     ) {
         TerminalTopBar(
-            title = if (workspace) runtimeLabel else holder.title,
+            title = if (workspace) listOf(runtimeLabel, tabTitle).filter(String::isNotBlank).joinToString(" · ") else holder.title,
             startedIn = holder.startedIn,
             workspace = workspace,
             onBack = onBack,
@@ -426,6 +443,9 @@ private fun TerminalExtraKeysBar(
             ExtraKey("TAB") { terminalView.sendKey(KeyEvent.KEYCODE_TAB, controlDown, altDown) }
             ExtraKey("CTRL", active = controlDown) { onControlDownChange(!controlDown) }
             ExtraKey("ALT", active = altDown) { onAltDownChange(!altDown) }
+            ExtraKey("^C") { terminalSession?.write("\u0003") }
+            ExtraKey("^D") { terminalSession?.write("\u0004") }
+            ExtraKey("^L") { terminalSession?.write("\u000C") }
             ExtraKey("-") { terminalView.sendText("-", controlDown, altDown) }
             ExtraKey("/") { terminalView.sendText("/", controlDown, altDown) }
             ExtraKey("|") { terminalView.sendText("|", controlDown, altDown) }

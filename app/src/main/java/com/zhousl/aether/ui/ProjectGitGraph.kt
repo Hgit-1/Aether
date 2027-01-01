@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,12 +61,14 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal interface ProjectGitGraphSource {
-    suspend fun graph(): ProjectGitGraphData
+    suspend fun graph(ref: String? = null): ProjectGitGraphData
     suspend fun commitDiff(commitId: String): String
     suspend fun currentBranch(): String? = graph().branch
+    suspend fun workspaceSummary(): ProjectGitSummary = ProjectGitSummary(currentBranch(), null)
 }
 
 internal data class ProjectGitGraphData(val branch: String?, val rows: List<ProjectGitGraphRow>)
+internal data class ProjectGitSummary(val branch: String?, val dirty: Boolean?)
 internal data class ProjectGitGraphRow(
     val commitId: String,
     val parents: List<String>,
@@ -94,6 +98,7 @@ internal fun parseProjectGitGraph(output: String): ProjectGitGraphData {
         val parents = fields[1].split(' ').filter(::isProjectGitCommitId).distinct().take(80)
         val refs = fields[2].split(", ").filter { it.isNotBlank() }.map {
             it.replace("refs/heads/", "").replace("refs/remotes/", "")
+                .replace("tag: refs/tags/", "tag: ").replace("refs/tags/", "tag: ")
                 .filterNot(Char::isISOControl).take(100)
         }.take(6)
         val author = fields.getOrNull(4)?.filterNot(Char::isISOControl)?.trim()?.take(80).orEmpty()
@@ -147,21 +152,61 @@ private val ProjectGitReadPrelude = """
     git_read() { git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null -c i18n.logOutputEncoding=UTF-8 "${'$'}@"; }
 """.trimIndent()
 
-internal fun projectGitGraphCommand(): String = ProjectGitReadPrelude + """
-    |
-    |branch=${'$'}(git_read symbolic-ref --quiet --short HEAD) || branch=''
-    |printf 'branch:%s\n' "${'$'}branch"
-    |if git_read rev-parse --verify --quiet HEAD >/dev/null; then
-    |    git_read log --topo-order --max-count=80 --branches HEAD --no-color --no-show-signature --decorate=full --decorate-refs=HEAD --decorate-refs='refs/heads/*' --format='%H%x1f%P%x1f%D%x1f%s%x1f%an%x1f%as' -- | { head -c 96000; cat >/dev/null; }
-    |else
-    |    git_read log --topo-order --max-count=80 --branches --no-color --no-show-signature --decorate=full --decorate-refs=HEAD --decorate-refs='refs/heads/*' --format='%H%x1f%P%x1f%D%x1f%s%x1f%an%x1f%as' -- | { head -c 96000; cat >/dev/null; }
-    |fi
-""".trimMargin()
+private val ProjectGitSafeRef = Regex("[A-Za-z0-9._/-]{1,140}")
+
+internal fun projectGitRevision(ref: String?): String? {
+    if (ref == null) return null
+    val revision = when {
+        ref == "HEAD" -> "HEAD"
+        ref.startsWith("tag: ") -> "refs/tags/" + ref.removePrefix("tag: ")
+        else -> "refs/heads/$ref"
+    }
+    if (!ProjectGitSafeRef.matches(revision) || revision.startsWith('-') || revision.startsWith('/') ||
+        revision.endsWith('/') || revision.endsWith('.') || revision.endsWith(".lock") ||
+        ".." in revision || "@{" in revision || "//" in revision
+    ) return null
+    return revision
+}
+
+private fun projectGitLogCommand(revision: String?): String {
+    val format = "%H%x1f%P%x1f%D%x1f%s%x1f%an%x1f%as"
+    val decorate = "--decorate=full --decorate-refs=HEAD --decorate-refs='refs/heads/*' --decorate-refs='refs/tags/*'"
+    if (revision != null) {
+        return "git_read log --topo-order --max-count=80 '$revision' --no-color --no-show-signature $decorate " +
+            "--format='$format' -- | { head -c 96000; cat >/dev/null; }"
+    }
+    return """
+        |if git_read rev-parse --verify --quiet HEAD >/dev/null; then
+        |    git_read log --topo-order --max-count=80 --branches HEAD --no-color --no-show-signature $decorate --format='$format' -- | { head -c 96000; cat >/dev/null; }
+        |else
+        |    git_read log --topo-order --max-count=80 --branches --no-color --no-show-signature $decorate --format='$format' -- | { head -c 96000; cat >/dev/null; }
+        |fi
+    """.trimMargin()
+}
+
+internal fun projectGitGraphCommand(ref: String? = null): String {
+    val revision = if (ref == null) null else projectGitRevision(ref)
+    val log = projectGitLogCommand(revision)
+    return ProjectGitReadPrelude + """
+        |
+        |branch=${'$'}(git_read symbolic-ref --quiet --short HEAD) || branch=''
+        |printf 'branch:%s\n' "${'$'}branch"
+        |$log
+    """.trimMargin()
+}
 
 internal fun projectGitBranchCommand(): String = ProjectGitReadPrelude + """
     |
     |branch=${'$'}(git_read symbolic-ref --quiet --short HEAD) || branch=''
     |printf 'branch:%s\n' "${'$'}branch"
+""".trimMargin()
+
+internal fun projectGitSummaryCommand(): String = ProjectGitReadPrelude + """
+    |
+    |branch=${'$'}(git_read symbolic-ref --quiet --short HEAD) || branch=''
+    |changes=${'$'}(git_read status --porcelain=v1 --ignore-submodules=all --untracked-files=normal -- . | { head -c 1; cat >/dev/null; })
+    |if [ -n "${'$'}changes" ]; then dirty=1; else dirty=0; fi
+    |printf 'branch:%s\ndirty:%s\n' "${'$'}branch" "${'$'}dirty"
 """.trimMargin()
 
 internal fun projectGitCommitDiffCommand(commitId: String): String {
@@ -195,10 +240,20 @@ internal fun alpineProjectGitGraphSource(runtime: AlpineRuntime, project: String
             data.optString("stdout").take(maxChars)
         }
 
-        override suspend fun graph(): ProjectGitGraphData = parseProjectGitGraph(execute(projectGitGraphCommand(), MaxGraphOutput + 140))
+        override suspend fun graph(ref: String?): ProjectGitGraphData =
+            parseProjectGitGraph(execute(projectGitGraphCommand(ref), MaxGraphOutput + 140))
 
         override suspend fun currentBranch(): String? =
             parseProjectGitGraph(execute(projectGitBranchCommand(), 256)).branch
+
+        override suspend fun workspaceSummary(): ProjectGitSummary {
+            val lines = execute(projectGitSummaryCommand(), 512).lineSequence().toList()
+            val branch = lines.firstOrNull { it.startsWith("branch:") }?.removePrefix("branch:")
+                ?.takeIf { it.isNotBlank() }?.take(120)
+            val dirty = lines.firstOrNull { it.startsWith("dirty:") }?.removePrefix("dirty:")
+                ?.let { if (it == "1") true else if (it == "0") false else null }
+            return ProjectGitSummary(branch, dirty)
+        }
 
         override suspend fun commitDiff(commitId: String): String =
             execute(projectGitCommitDiffCommand(commitId), MaxCommitDiff)
@@ -211,6 +266,35 @@ private enum class ProjectGitFailure(val label: Int) {
 }
 private class ProjectGitGraphException(val reason: ProjectGitFailure) : Exception()
 
+internal data class ProjectGitDiffStats(val files: Int, val added: Int, val removed: Int)
+
+internal fun projectGitDiffStats(raw: String): ProjectGitDiffStats {
+    var files = 0
+    var added = 0
+    var removed = 0
+    var inDiff = false
+    for (rawLine in raw.lineSequence()) {
+        val line = rawLine.trimEnd('\r')
+        if (line.startsWith("diff --git ")) {
+            files++
+            inDiff = true
+            continue
+        }
+        if (!inDiff) continue
+        if (line.startsWith("+++") || line.startsWith("---")) continue
+        when (line.firstOrNull()) {
+            '+' -> added++
+            '-' -> removed++
+        }
+    }
+    return ProjectGitDiffStats(files, added, removed)
+}
+
+private fun projectGitAvailableRefs(data: ProjectGitGraphData): List<String> =
+    data.rows.flatMap { it.refs }
+        .filterNot { it == "HEAD" || it.startsWith("HEAD ->") }
+        .distinct().sorted()
+
 @Composable
 internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier = Modifier, reloadToken: Int = 0) {
     val context = LocalContext.current
@@ -222,11 +306,21 @@ internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier =
     var reload by remember { mutableIntStateOf(0) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(source, reload, reloadToken) {
+    var refs by remember(source) { mutableStateOf<List<String>>(emptyList()) }
+    var selectedRef by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedCommit by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(source) {
+        refs = emptyList()
+        selectedRef = null
+    }
+    LaunchedEffect(source, reload, reloadToken, selectedRef) {
         history = null
         graphError = null
         try {
-            history = source.graph()
+            val loaded = source.graph(selectedRef)
+            history = loaded
+            val found = projectGitAvailableRefs(loaded)
+            refs = if (selectedRef == null || refs.isEmpty()) found else (refs + found).distinct().sorted()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -249,9 +343,24 @@ internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier =
     Column(modifier.fillMaxSize()) {
         val selected = selection
         if (selected != null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selection = null }) { Text(stringResource(R.string.project_git_all_commits)) }
-                Text(selected.take(12), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            val stats = remember(diff) { diff?.let(::projectGitDiffStats)?.takeIf { it.files > 0 } }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { selection = null }) { Text(stringResource(R.string.project_git_all_commits)) }
+                    Text(selected.take(12), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("commit", selected))
+                    }) { Text(stringResource(R.string.project_git_copy_hash)) }
+                }
+                if (stats != null) Text(
+                    stringResource(R.string.project_git_stats, stats.files, stats.added, stats.removed),
+                    Modifier.padding(start = 12.dp, bottom = 5.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             HorizontalDivider()
             val result = diff
@@ -305,6 +414,24 @@ internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier =
                         singleLine = true,
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     )
+                    if (refs.isNotEmpty()) Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = selectedRef == null,
+                            onClick = { selectedRef = null },
+                            label = { Text(stringResource(R.string.project_git_all_refs)) },
+                        )
+                        refs.forEach { ref ->
+                            FilterChip(
+                                selected = selectedRef == ref,
+                                onClick = { selectedRef = if (selectedRef == ref) null else ref },
+                                label = { Text(ref, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
                     HorizontalDivider()
                     if (current.rows.isEmpty()) GraphStatus(stringResource(R.string.project_git_empty))
                     else {
@@ -339,8 +466,17 @@ internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier =
                                 ) {
                                     ProjectGitLaneGlyph(row, laneWidth)
                                     Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(commit.subject.ifBlank { commit.commitId.take(12) }, maxLines = 2,
+                                        val expanded = expandedCommit == commit.commitId
+                                        Text(commit.subject.ifBlank { commit.commitId.take(12) },
+                                            maxLines = if (expanded) 8 else 2,
                                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                        if (commit.subject.length > 56) Text(
+                                            stringResource(if (expanded) R.string.project_git_collapse else R.string.project_git_expand),
+                                            Modifier.clickable { expandedCommit = if (expanded) null else commit.commitId }
+                                                .padding(vertical = 1.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
                                         val meta = listOfNotNull(
                                             commit.commitId.take(8).takeIf(String::isNotBlank),
                                             commit.author.takeIf(String::isNotBlank),

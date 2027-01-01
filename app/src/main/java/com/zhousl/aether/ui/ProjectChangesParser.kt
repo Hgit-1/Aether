@@ -21,12 +21,20 @@ internal data class ProjectChangedFile(
     val oldPath: String?,
     val status: String?,
     val lines: List<ProjectChangeLine>,
+    val indexStatus: String = "",
+    val worktreeStatus: String = "",
 ) {
     val added = lines.count { it.kind == ProjectChangeKind.Added }
     val removed = lines.count { it.kind == ProjectChangeKind.Removed }
+    val isUntracked: Boolean get() = status == "??"
+    val hasStaged: Boolean get() = indexStatus.isNotEmpty() && indexStatus != " " && indexStatus != "?" && indexStatus != "!"
+    val hasUnstaged: Boolean get() = worktreeStatus.isNotEmpty() && worktreeStatus != " " && worktreeStatus != "?" && worktreeStatus != "!"
+    val isPartiallyStaged: Boolean get() = hasStaged && hasUnstaged
 }
 internal data class ProjectChanges(val files: List<ProjectChangedFile>, val limited: Boolean)
 internal data class ProjectSplitLine(val old: ProjectChangeLine?, val new: ProjectChangeLine?)
+private data class PorcelainEntry(val display: String, val index: String, val worktree: String, val oldPath: String?)
+
 private data class ChangeDraft(
     var oldPath: String? = null,
     var newPath: String? = null,
@@ -34,7 +42,7 @@ private data class ChangeDraft(
 )
 
 internal fun parseProjectChanges(raw: String): ProjectChanges {
-    val statuses = linkedMapOf<String, Pair<String, String?>>()
+    val statuses = linkedMapOf<String, PorcelainEntry>()
     val patches = linkedMapOf<String, ChangeDraft>()
     var current: ChangeDraft? = null
     var oldLine = 0
@@ -73,12 +81,14 @@ internal fun parseProjectChanges(raw: String): ProjectChanges {
         val file = current
         if (file == null) {
             val match = porcelain.matchEntire(line) ?: continue
-            val status = match.groupValues[1].trim()
+            val rawStatus = match.groupValues[1]
+            val status = rawStatus.trim()
             val names = match.groupValues[2]
             val arrow = if ('R' in status || 'C' in status) unquotedArrow(names) else -1
             val path = pathForDisplay(if (arrow >= 0) names.substring(arrow + 4) else names) ?: continue
             val old = if (arrow >= 0) pathForDisplay(names.substring(0, arrow)) else null
-            if (path !in statuses && statuses.size >= MaxChangeFiles) limited = true else statuses[path] = status to old
+            val entry = PorcelainEntry(status, rawStatus.getOrNull(0)?.toString().orEmpty(), rawStatus.getOrNull(1)?.toString().orEmpty(), old)
+            if (path !in statuses && statuses.size >= MaxChangeFiles) limited = true else statuses[path] = entry
             continue
         }
         val header = hunkHeader.matchEntire(line.take(MaxChangeLineChars))
@@ -131,9 +141,11 @@ internal fun parseProjectChanges(raw: String): ProjectChanges {
             val patch = patches[path]
             ProjectChangedFile(
                 path = path,
-                oldPath = (patch?.oldPath ?: statuses[path]?.second)?.takeUnless { it == path },
-                status = statuses[path]?.first,
+                oldPath = (patch?.oldPath ?: statuses[path]?.oldPath)?.takeUnless { it == path },
+                status = statuses[path]?.display,
                 lines = patch?.lines.orEmpty(),
+                indexStatus = statuses[path]?.index.orEmpty(),
+                worktreeStatus = statuses[path]?.worktree.orEmpty(),
             )
         },
         limited = limited,

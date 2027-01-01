@@ -21,4 +21,25 @@
     <string name="project_web_native_connecting">正在连接同页预览…</string>
     <string name="project_browser_workspace">工作区</string>
     <string name="project_browser_quick_access">快捷访问</string>
+    <string name="project_browser_clean">工作区干净</string>
+    <string name="project_browser_dirty">有未提交更改</string>
+    <string name="project_browser_recent_files">最近打开</string>
+    <string name="project_browser_terminal_named">终端 %1$d</string>
+    <string name="project_browser_pin_tab">固定标签</string>
+    <string name="project_browser_unpin_tab">取消固定</string>
+    <string name="project_browser_move_tab_left">标签左移</string>
+    <string name="project_browser_move_tab_right">标签右移</string>
+    <string name="project_browser_rename_tab">重命名标签</string>
+    <string name="project_browser_tab_name">标签名称</string>
+    <string name="project_browser_close_others">关闭其他标签</string>
+    <string name="project_browser_close_tab_short">关闭标签</string>
+    <string name="project_files_filter">筛选文件</string>
+    <string name="project_files_sort_name_asc">名称 ↑</string>
+    <string name="project_files_sort_name_desc">名称 ↓</string>
+    <string name="project_files_sort_type">类型</string>
+    <string name="project_files_show_hidden">显示隐藏</string>
+    <string name="project_files_hide_hidden">含隐藏文件</string>
+    <string name="project_files_no_matches">没有匹配的文件。</string>
+    <string name="project_files_copy_path">复制相对路径</string>
+    <string name="project_files_add_to_draft">添加路径到草稿</string>
 </resources>

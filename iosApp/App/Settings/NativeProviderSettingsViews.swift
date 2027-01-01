@@ -316,6 +316,9 @@ private struct NativeProviderEditor: View {
                     Text(model.text("Check the signed-in ChatGPT account in your browser.", "请确认浏览器登录的是对应的 ChatGPT 账号。", "حساب ChatGPT مرورگر را بررسی کنید.", "Проверьте аккаунт ChatGPT в браузере."))
                 }
             }
+            if draft.piProviderId == "openai-codex", draft.authMethod == "oauth", !draft.oauthCredentialJson.isEmpty {
+                NativeCodexQuotaSection(model: model, credentialJson: draft.oauthCredentialJson)
+            }
             Section(model.text("Authentication", "认证")) {
                 Picker(model.text("Method", "方式"), selection: $draft.authMethod) {
                     ForEach(authMethods, id: \.self) { method in Text(authLabel(method)).tag(method) }
@@ -1000,5 +1003,204 @@ private struct NativeProviderAuthPromptView: View {
         let prompt = model.providerAuth["prompt"] as? [String: Any] ?? [:]
         model.perform("provider_auth_prompt", ["promptId": model.string(prompt, "id"), "sessionId": model.string(model.providerAuth, "sessionId"), "value": answer, "cancelled": cancelled])
         dismiss()
+    }
+}
+
+private struct NativeCodexQuotaWindow: Identifiable {
+    let id: String
+    let minutes: Int
+    let remaining: Int
+    let resetAt: Date
+}
+
+private final class NativeCodexQuotaRedirectBlocker: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor
+private final class NativeCodexQuotaModel: ObservableObject {
+    @Published var windows: [NativeCodexQuotaWindow] = []
+    @Published var loading = false
+    @Published var failed = false
+    @Published var checkedAt: Date?
+    private let redirectBlocker = NativeCodexQuotaRedirectBlocker()
+    private lazy var session: URLSession = URLSession(
+        configuration: .ephemeral, delegate: redirectBlocker, delegateQueue: nil
+    )
+    private var generation = 0
+
+    func load(credentialJson: String) {
+        generation += 1
+        let ticket = generation
+        guard let data = credentialJson.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: data),
+              let object = raw as? [String: Any],
+              let access = object["access"] as? String, !access.isEmpty,
+              !access.contains(where: { $0.isWhitespace }),
+              let accountId = object["accountId"] as? String, !accountId.isEmpty,
+              accountId.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil
+        else {
+            windows = []
+            failed = true
+            loading = false
+            checkedAt = nil
+            return
+        }
+        if let expires = (object["expires"] as? NSNumber)?.doubleValue,
+           expires <= Date().timeIntervalSince1970 * 1_000 {
+            windows = []
+            failed = true
+            loading = false
+            checkedAt = nil
+            return
+        }
+        loading = true
+        failed = false
+        Task { [weak self] in
+            guard let self else { return }
+            var request = URLRequest(url: URL(string: "https://chatgpt.com/backend-api/wham/usage")!)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 10
+            request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
+            request.setValue(accountId, forHTTPHeaderField: "ChatGPT-Account-Id")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            do {
+                let (body, response) = try await self.session.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    throw URLError(.badServerResponse)
+                }
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let decoded = try decoder.decode(NativeCodexUsageResponse.self, from: body)
+                let nowMillis = Date().timeIntervalSince1970 * 1_000
+                let rows = [decoded.rateLimit?.primaryWindow, decoded.rateLimit?.secondaryWindow]
+                    .compactMap { $0 }
+                    .compactMap { row -> NativeCodexQuotaWindow? in
+                        guard row.usedPercent.isFinite, row.usedPercent >= 0, row.usedPercent <= 100,
+                              row.limitWindowSeconds >= 60, row.resetAt > 0,
+                              Double(row.resetAt) * 1_000 > nowMillis
+                        else { return nil }
+                        let remaining = max(0, min(100, Int((100 - row.usedPercent).rounded())))
+                        return NativeCodexQuotaWindow(
+                            id: "\(row.limitWindowSeconds)-\(row.resetAt)",
+                            minutes: row.limitWindowSeconds / 60,
+                            remaining: remaining,
+                            resetAt: Date(timeIntervalSince1970: TimeInterval(row.resetAt))
+                        )
+                    }
+                    .sorted { $0.minutes < $1.minutes }
+                guard ticket == self.generation else { return }
+                self.windows = rows
+                self.checkedAt = Date()
+                self.failed = rows.isEmpty
+                self.loading = false
+            } catch {
+                guard ticket == self.generation else { return }
+                self.failed = true
+                self.loading = false
+            }
+        }
+    }
+}
+
+private struct NativeCodexUsageResponse: Decodable {
+    let rateLimit: NativeCodexRateLimit?
+}
+
+private struct NativeCodexRateLimit: Decodable {
+    let primaryWindow: NativeCodexWindowPayload?
+    let secondaryWindow: NativeCodexWindowPayload?
+}
+
+private struct NativeCodexWindowPayload: Decodable {
+    let usedPercent: Double
+    let limitWindowSeconds: Int
+    let resetAt: Int64
+}
+
+private struct NativeCodexQuotaSection: View {
+    @ObservedObject var model: NativeSettingsModel
+    let credentialJson: String
+    @StateObject private var quota = NativeCodexQuotaModel()
+
+    var body: some View {
+        Section {
+            if quota.loading && quota.windows.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(model.text("Refreshing…", "刷新中…"))
+                        .foregroundStyle(.secondary)
+                }
+            } else if quota.windows.isEmpty {
+                Text(model.text(
+                    "Quota unavailable. Check your account on the official usage page.",
+                    "暂时无法读取额度，可前往官方用量页查看。"
+                )).font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach(quota.windows) { window in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(periodLabel(window.minutes))
+                            Spacer()
+                            Text("\(window.remaining)%").monospacedDigit()
+                        }
+                        ProgressView(value: Double(window.remaining), total: 100)
+                            .tint(window.remaining <= 10 ? .red : .accentColor)
+                        Text(resetLabel(window.resetAt))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                if quota.failed {
+                    Text(model.text(
+                        "Refresh failed. Showing the last available values.",
+                        "刷新失败，显示上次获取的数据。"
+                    )).font(.caption).foregroundStyle(.red)
+                }
+                if let checked = quota.checkedAt {
+                    let minutes = max(0, Int(Date().timeIntervalSince(checked) / 60))
+                    Text(model.text("Updated \(minutes) min ago", "\(minutes) 分钟前更新"))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Button {
+                quota.load(credentialJson: credentialJson)
+            } label: {
+                Label(model.text("Refresh quota", "刷新额度"), systemImage: "arrow.clockwise")
+            }
+            .disabled(quota.loading)
+        } header: {
+            Text(model.text("Codex remaining quota", "Codex 剩余额度"))
+        }
+        .task(id: credentialJson) {
+            quota.load(credentialJson: credentialJson)
+        }
+    }
+
+    private func periodLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 300: return model.text("5 hours", "5 小时")
+        case 10080: return model.text("Weekly", "每周")
+        default: return model.text("\(minutes) min", "\(minutes) 分钟")
+        }
+    }
+
+    private func resetLabel(_ date: Date) -> String {
+        let minutes = max(1, Int((date.timeIntervalSinceNow / 60).rounded(.up)))
+        let days = minutes / 1440
+        let hours = (minutes % 1440) / 60
+        let mins = minutes % 60
+        if days > 0 {
+            return model.text("Resets in \(days) d \(hours) h", "\(days) 天 \(hours) 小时后重置")
+        }
+        return model.text("Resets in \(hours) h \(mins) min", "\(hours) 小时 \(mins) 分钟后重置")
     }
 }

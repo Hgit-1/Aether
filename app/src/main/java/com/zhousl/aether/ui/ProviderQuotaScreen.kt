@@ -148,6 +148,8 @@ internal fun ProviderQuotaContent(configs: List<LlmProviderConfig>, currentConfi
                 val cache = rememberOpenCodeQuotaCache()
                 val snapshot = rememberStoredOpenCodeQuota(selected, cache)
                 OpenCodeQuotaCard(selected, snapshot)
+            } else if (selected.piProviderId == "openai-codex" && selected.authMethod == ProviderAuthMethod.OAuth) {
+                CodexUsageCard(selected)
             } else {
                 SubscriptionSource(selected.piProviderId == "openai-codex")
             }

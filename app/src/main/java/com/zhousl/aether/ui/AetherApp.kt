@@ -1464,7 +1464,21 @@ private fun AetherAppContent(
                                         onCloseTerminal = { tabId ->
                                             viewModel.workspaceTerminalSessions.closeTab(currentViewerStateKey, tabId)
                                         },
-                                        preferredTerminal = { tabId, onTerminalBack ->
+                                        onChooseFolder = if (currentProject == null) {
+                                            {
+                                                viewerFolderPath = null
+                                                viewerFolderError = null
+                                                viewerFolderPicker = true
+                                            }
+                                        } else null,
+                                        onClearFolder = if (currentProject == null && viewerFolder != null) {
+                                            {
+                                                fileJumpRoot = null
+                                                fileJumpPath = null
+                                                viewerFolders = HashMap(viewerFolders).apply { remove(uiState.currentSessionId) }
+                                            }
+                                        } else null,
+                                        preferredTerminal = { tabId, tabName, onTerminalBack ->
                                             var pinnedRuntime by rememberSaveable { mutableStateOf("") }
                                             val runtime = LocalRuntimeId.fromStorage(pinnedRuntime) ?: uiState.settings.defaultRuntimeId
                                             val ready = when (runtime) {
@@ -1500,6 +1514,8 @@ private fun AetherAppContent(
                                                     },
                                                     onClose = onTerminalBack,
                                                     runtimeLabel = runtime?.displayName ?: "Alpine",
+                                                    tabTitle = tabName,
+                                                    runtimeKey = runtime?.storageValue.orEmpty(),
                                                     onOpenTermux = if (runtime == LocalRuntimeId.Termux) openTermuxFallback else null,
                                                     onOpenRuntimeSettings = viewModel::openSettings,
                                                 )
@@ -1509,6 +1525,9 @@ private fun AetherAppContent(
                                                 terminalReady = ready,
                                                 onOpenTermux = openTermuxFallback,
                                                 onOpenRuntimeSettings = viewModel::openSettings,
+                                                onUseAlpine = if (runtime == LocalRuntimeId.Termux && uiState.alpineSetupState.isReady) {
+                                                    { pinnedRuntime = LocalRuntimeId.Alpine.storageValue }
+                                                } else null,
                                                 alpineContent = terminalContent,
                                                 termuxContent = terminalContent,
                                             )

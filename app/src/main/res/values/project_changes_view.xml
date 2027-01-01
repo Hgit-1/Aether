@@ -15,4 +15,13 @@
     <string name="project_changes_clean_title">Working tree clean</string>
     <string name="project_changes_view_history">View commit history</string>
     <string name="project_changes_browse_files">Browse files</string>
+    <string name="project_changes_group_staged">Staged</string>
+    <string name="project_changes_group_unstaged">Unstaged</string>
+    <string name="project_changes_group_untracked">Untracked</string>
+    <string name="project_changes_group_other">Other changes</string>
+    <string name="project_changes_partially_staged">Partially staged</string>
+    <string name="project_changes_ask_agent">Ask Agent to review</string>
+    <string name="project_changes_previous_file">Previous changed file</string>
+    <string name="project_changes_next_file">Next changed file</string>
+    <string name="project_changes_agent_prompt">Please review these working-tree changes:\n\n</string>
 </resources>

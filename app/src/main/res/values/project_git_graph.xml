@@ -17,4 +17,9 @@
     <string name="project_git_search">Search commits</string>
     <string name="project_git_search_hint">Message, author, branch or commit</string>
     <string name="project_git_search_empty">No matching commits.</string>
+    <string name="project_git_copy_hash">Copy ID</string>
+    <string name="project_git_stats">%1$d files · +%2$d −%3$d</string>
+    <string name="project_git_all_refs">All refs</string>
+    <string name="project_git_expand">Show full message</string>
+    <string name="project_git_collapse">Collapse message</string>
 </resources>

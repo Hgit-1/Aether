@@ -12,4 +12,5 @@
     <string name="workspace_terminal_hide_keys">收起快捷键</string>
     <string name="workspace_terminal_show_keys">显示快捷键</string>
     <string name="workspace_terminal_runtime_mismatch">当前终端运行在 Termux，而工作区文件位于 Alpine，两边的路径和文件不互通。</string>
+    <string name="workspace_terminal_use_alpine">改用 Alpine</string>
 </resources>

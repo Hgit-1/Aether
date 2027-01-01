@@ -12,4 +12,5 @@
     <string name="workspace_terminal_hide_keys">Hide shortcut keys</string>
     <string name="workspace_terminal_show_keys">Show shortcut keys</string>
     <string name="workspace_terminal_runtime_mismatch">Termux shell is separate from these Alpine workspace files. Paths are not shared.</string>
+    <string name="workspace_terminal_use_alpine">Use Alpine</string>
 </resources>

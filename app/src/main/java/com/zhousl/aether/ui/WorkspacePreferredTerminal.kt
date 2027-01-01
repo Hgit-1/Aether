@@ -27,6 +27,7 @@ internal fun WorkspacePreferredTerminal(
     terminalReady: Boolean,
     onOpenTermux: () -> Unit,
     onOpenRuntimeSettings: () -> Unit,
+    onUseAlpine: (() -> Unit)? = null,
     alpineContent: @Composable () -> Unit,
     termuxContent: (@Composable () -> Unit)? = null,
 ) {
@@ -48,6 +49,9 @@ internal fun WorkspacePreferredTerminal(
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         style = MaterialTheme.typography.labelSmall,
                     )
+                    if (onUseAlpine != null) TextButton(onClick = onUseAlpine) {
+                        Text(stringResource(R.string.workspace_terminal_use_alpine), style = MaterialTheme.typography.labelSmall)
+                    }
                     TextButton(onClick = onOpenRuntimeSettings) {
                         Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.labelSmall)
                     }

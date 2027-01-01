@@ -24,11 +24,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,19 +65,44 @@ import com.zhousl.aether.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private enum class ChangeFileGroup {
+    Staged, Unstaged, Untracked, Other;
+
+    val label: Int
+        get() = when (this) {
+            Staged -> R.string.project_changes_group_staged
+            Unstaged -> R.string.project_changes_group_unstaged
+            Untracked -> R.string.project_changes_group_untracked
+            Other -> R.string.project_changes_group_other
+        }
+}
+
+private fun ProjectChangedFile.group(): ChangeFileGroup = when {
+    isUntracked -> ChangeFileGroup.Untracked
+    hasStaged -> ChangeFileGroup.Staged
+    hasUnstaged -> ChangeFileGroup.Unstaged
+    else -> ChangeFileGroup.Other
+}
+
 @Composable
-internal fun ProjectChangesView(changes: ProjectChanges) {
+internal fun ProjectChangesView(changes: ProjectChanges, onAskAgent: (() -> Unit)? = null) {
     var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var phoneFilesOpen by rememberSaveable { mutableStateOf(true) }
     var wideFilesOpen by rememberSaveable { mutableStateOf(true) }
     var splitOnWide by rememberSaveable { mutableStateOf(true) }
-    val selected = changes.files.firstOrNull { it.path == selectedPath } ?: changes.files.firstOrNull()
     val filtered = remember(changes, query) {
         val terms = query.trim().split(' ').filter { it.isNotEmpty() }
         changes.files.filter { file ->
             terms.all { file.path.contains(it, ignoreCase = true) || file.oldPath?.contains(it, ignoreCase = true) == true }
         }
+    }
+    val selected = filtered.firstOrNull { it.path == selectedPath } ?: filtered.firstOrNull()
+    val totalAdded = remember(changes) { changes.files.sumOf { it.added } }
+    val totalRemoved = remember(changes) { changes.files.sumOf { it.removed } }
+    val grouped = remember(filtered) {
+        ChangeFileGroup.entries.map { group -> group to filtered.filter { it.group() == group } }
+            .filter { it.second.isNotEmpty() }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -83,16 +112,36 @@ internal fun ProjectChangesView(changes: ProjectChanges) {
             selectedPath = path
             if (!wide) phoneFilesOpen = false
         }
+        val selectedIndex = filtered.indexOfFirst { it.path == selected?.path }
+        val moveSelection = { delta: Int ->
+            if (selectedIndex >= 0) filtered.getOrNull((selectedIndex + delta).coerceIn(0, filtered.lastIndex))?.let {
+                selectFile(it.path)
+            }
+        }
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    stringResource(R.string.project_changes_title),
-                    Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleSmall,
-                )
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(
+                        stringResource(R.string.project_changes_title),
+                        Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (changes.files.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("+$totalAdded", color = ChangeAdditionColor(), style = MaterialTheme.typography.labelSmall)
+                        Text("−$totalRemoved", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                if (onAskAgent != null) IconButton(onClick = onAskAgent, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Rounded.AutoAwesome,
+                        stringResource(R.string.project_changes_ask_agent),
+                        Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 if (wide && selected != null) {
                     TextButton(onClick = { splitOnWide = !splitOnWide }) {
                         Text(stringResource(if (splitOnWide) R.string.project_changes_use_unified else R.string.project_changes_use_split))
@@ -121,21 +170,33 @@ internal fun ProjectChangesView(changes: ProjectChanges) {
                 ChangesMessage(R.string.project_changes_empty)
             } else if (wide) {
                 Row(Modifier.fillMaxWidth().weight(1f)) {
-                    key(selected.path) { ChangedFileContent(selected, splitOnWide, Modifier.weight(1f)) }
+                    key(selected.path) {
+                        ChangedFileContent(
+                            selected, splitOnWide, Modifier.weight(1f),
+                            onPrevious = if (selectedIndex > 0) ({ moveSelection(-1) }) else null,
+                            onNext = if (selectedIndex in 0 until filtered.lastIndex) ({ moveSelection(1) }) else null,
+                        )
+                    }
                     if (showFiles) {
                         VerticalDivider()
-                        ChangedFileNavigator(filtered, selected.path, query, { query = it }, selectFile, Modifier.width(250.dp))
+                        ChangedFileNavigator(grouped, selected.path, query, { query = it }, selectFile, Modifier.width(250.dp))
                     }
                 }
             } else {
                 if (showFiles) {
                     ChangedFileNavigator(
-                        filtered, selected.path, query, { query = it }, selectFile,
-                        Modifier.fillMaxWidth().heightIn(max = 176.dp),
+                        grouped, selected.path, query, { query = it }, selectFile,
+                        Modifier.fillMaxWidth().heightIn(max = 190.dp),
                     )
                     HorizontalDivider()
                 }
-                key(selected.path) { ChangedFileContent(selected, false, Modifier.fillMaxWidth().weight(1f)) }
+                key(selected.path) {
+                    ChangedFileContent(
+                        selected, false, Modifier.fillMaxWidth().weight(1f),
+                        onPrevious = if (selectedIndex > 0) ({ moveSelection(-1) }) else null,
+                        onNext = if (selectedIndex in 0 until filtered.lastIndex) ({ moveSelection(1) }) else null,
+                    )
+                }
             }
         }
     }
@@ -143,7 +204,7 @@ internal fun ProjectChangesView(changes: ProjectChanges) {
 
 @Composable
 private fun ChangedFileNavigator(
-    files: List<ProjectChangedFile>,
+    groups: List<Pair<ChangeFileGroup, List<ProjectChangedFile>>>,
     selected: String,
     query: String,
     onQueryChange: (String) -> Unit,
@@ -174,26 +235,43 @@ private fun ChangedFileNavigator(
                 }
             },
         )
-        if (files.isEmpty()) {
+        if (groups.isEmpty()) {
             ChangesMessage(R.string.project_changes_no_matches)
         } else {
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup()) {
-                items(files, key = { it.path }) { file ->
-                    val isSelected = file.path == selected
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 5.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) colors.secondaryContainer else Color.Transparent)
-                            .selectable(isSelected, role = Role.Tab) { onSelect(file.path) }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                groups.forEach { (group, files) ->
+                    item(key = "header:${group.name}") {
                         Text(
-                            file.path, Modifier.weight(1f).padding(end = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            "${stringResource(group.label)} · ${files.size}",
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primary,
                         )
-                        ChangeCounts(file)
+                    }
+                    items(files, key = { "${group.name}:${it.path}" }) { file ->
+                        val isSelected = file.path == selected
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 5.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSelected) colors.secondaryContainer else Color.Transparent)
+                                .selectable(isSelected, role = Role.Tab) { onSelect(file.path) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                                Text(
+                                    file.path,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                if (file.isPartiallyStaged) Text(
+                                    stringResource(R.string.project_changes_partially_staged),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.tertiary,
+                                )
+                            }
+                            ChangeCounts(file)
+                        }
                     }
                 }
             }
@@ -202,7 +280,13 @@ private fun ChangedFileNavigator(
 }
 
 @Composable
-private fun ChangedFileContent(file: ProjectChangedFile, split: Boolean, modifier: Modifier) {
+private fun ChangedFileContent(
+    file: ProjectChangedFile,
+    split: Boolean,
+    modifier: Modifier,
+    onPrevious: (() -> Unit)? = null,
+    onNext: (() -> Unit)? = null,
+) {
     val splitRows by key(file.path, file.lines, split) {
         produceState<List<ProjectSplitLine>?>(null) {
             if (split) value = withContext(Dispatchers.Default) { splitProjectChanges(file.lines) }
@@ -225,6 +309,22 @@ private fun ChangedFileContent(file: ProjectChangedFile, split: Boolean, modifie
                 )
             }
             ChangeCounts(file)
+            if (onPrevious != null || onNext != null) {
+                IconButton(onClick = { onPrevious?.invoke() }, enabled = onPrevious != null, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        stringResource(R.string.project_changes_previous_file),
+                        Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = { onNext?.invoke() }, enabled = onNext != null, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        stringResource(R.string.project_changes_next_file),
+                        Modifier.size(20.dp),
+                    )
+                }
+            }
         }
         HorizontalDivider()
         if (file.lines.isEmpty()) {

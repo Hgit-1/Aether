@@ -15,4 +15,13 @@
     <string name="project_changes_clean_title">工作区干净</string>
     <string name="project_changes_view_history">查看提交历史</string>
     <string name="project_changes_browse_files">浏览文件</string>
+    <string name="project_changes_group_staged">已暂存</string>
+    <string name="project_changes_group_unstaged">未暂存</string>
+    <string name="project_changes_group_untracked">未跟踪</string>
+    <string name="project_changes_group_other">其他变更</string>
+    <string name="project_changes_partially_staged">部分暂存</string>
+    <string name="project_changes_ask_agent">让 Agent 审查变更</string>
+    <string name="project_changes_previous_file">上一个变更文件</string>
+    <string name="project_changes_next_file">下一个变更文件</string>
+    <string name="project_changes_agent_prompt">请审查以下工作区变更：\n\n</string>
 </resources>

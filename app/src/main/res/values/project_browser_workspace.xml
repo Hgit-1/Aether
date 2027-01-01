@@ -21,4 +21,25 @@
     <string name="project_web_native_connecting">Connecting tab preview…</string>
     <string name="project_browser_workspace">Workspace</string>
     <string name="project_browser_quick_access">Quick access</string>
+    <string name="project_browser_clean">Working tree clean</string>
+    <string name="project_browser_dirty">Uncommitted changes</string>
+    <string name="project_browser_recent_files">Recent files</string>
+    <string name="project_browser_terminal_named">Terminal %1$d</string>
+    <string name="project_browser_pin_tab">Pin tab</string>
+    <string name="project_browser_unpin_tab">Unpin tab</string>
+    <string name="project_browser_move_tab_left">Move tab left</string>
+    <string name="project_browser_move_tab_right">Move tab right</string>
+    <string name="project_browser_rename_tab">Rename tab</string>
+    <string name="project_browser_tab_name">Tab name</string>
+    <string name="project_browser_close_others">Close other tabs</string>
+    <string name="project_browser_close_tab_short">Close tab</string>
+    <string name="project_files_filter">Filter files</string>
+    <string name="project_files_sort_name_asc">Name ↑</string>
+    <string name="project_files_sort_name_desc">Name ↓</string>
+    <string name="project_files_sort_type">Type</string>
+    <string name="project_files_show_hidden">Show hidden</string>
+    <string name="project_files_hide_hidden">Hide hidden</string>
+    <string name="project_files_no_matches">No matching files.</string>
+    <string name="project_files_copy_path">Copy relative path</string>
+    <string name="project_files_add_to_draft">Add path to draft</string>
 </resources>

@@ -54,6 +54,25 @@ class ProjectChangesParserTest {
     }
 
     @Test
+    fun preservesStagedAndUnstagedStatusForGrouping() {
+        val fixture = """
+            |M  staged.kt
+            | M unstaged.kt
+            |MM both.kt
+            |?? new.kt
+        """.trimMargin()
+        val files = parseProjectChanges(fixture).files
+        assertEquals(listOf("staged.kt", "unstaged.kt", "both.kt", "new.kt"), files.map { it.path })
+        assertTrue(files[0].hasStaged)
+        assertFalse(files[0].hasUnstaged)
+        assertFalse(files[1].hasStaged)
+        assertTrue(files[1].hasUnstaged)
+        assertTrue(files[2].hasStaged && files[2].hasUnstaged && files[2].isPartiallyStaged)
+        assertTrue(files[3].isUntracked)
+        assertFalse(files[3].hasStaged)
+    }
+
+    @Test
     fun supportsRenamesOctalQuotedPathsDeletedFilesAndBinaryNotes() {
         val fixture = """
             |R  before.md -> "\346\226\260 \346\226\207\344\273\266.md"

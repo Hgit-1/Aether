@@ -34,6 +34,36 @@ class ProjectGitGraphTest {
     }
 
     @Test
+    fun filtersRefsSafelyAndCountsCommitStats() {
+        assertEquals("refs/heads/main", projectGitRevision("main"))
+        assertEquals("refs/tags/v1.0", projectGitRevision("tag: v1.0"))
+        assertEquals("HEAD", projectGitRevision("HEAD"))
+        assertTrue(projectGitRevision("--all") == null)
+        assertTrue(projectGitRevision("tag: ../secret") == null)
+        assertTrue(projectGitGraphCommand("main").contains("refs/heads/main"))
+        assertTrue(projectGitSummaryCommand().contains("status --porcelain"))
+        val stats = projectGitDiffStats(
+            """
+            |commit abc
+            |    message +1 not a diff
+            |diff --git a/a.kt b/a.kt
+            |--- a/a.kt
+            |+++ b/a.kt
+            |@@ -1 +1,2 @@
+            |-old
+            |+new
+            |+more
+            |diff --git a/b.md b/b.md
+            |--- a/b.md
+            |+++ b/b.md
+            |@@ -1 +1 @@
+            |-gone
+            """.trimMargin()
+        )
+        assertEquals(ProjectGitDiffStats(files = 2, added = 2, removed = 2), stats)
+    }
+
+    @Test
     fun straightHistoryConnectsAcrossEveryCommitAndEndsAtRoot() {
         val rows = layoutProjectGitLanes(listOf(
             ProjectGitGraphRow(first, listOf(second)),
