@@ -157,15 +157,14 @@ private val ProjectGitSafeRef = Regex("[A-Za-z0-9._/-]{1,140}")
 
 internal fun projectGitRevision(ref: String?): String? {
     if (ref == null) return null
-    val revision = when {
-        ref == "HEAD" -> "HEAD"
-        ref.startsWith("tag: ") -> "refs/tags/" + ref.removePrefix("tag: ")
-        else -> "refs/heads/$ref"
-    }
-    if (!ProjectGitSafeRef.matches(revision) || revision.startsWith('-') || revision.startsWith('/') ||
-        revision.endsWith('/') || revision.endsWith('.') || revision.endsWith(".lock") ||
-        ".." in revision || "@{" in revision || "//" in revision
+    if (ref == "HEAD") return "HEAD"
+    val isTag = ref.startsWith("tag: ")
+    val name = if (isTag) ref.removePrefix("tag: ") else ref
+    if (!ProjectGitSafeRef.matches(name) || name.startsWith('-') || name.startsWith('/') ||
+        name.endsWith('/') || name.endsWith('.') || name.endsWith(".lock") ||
+        ".." in name || "@{" in name || "//" in name
     ) return null
+    val revision = (if (isTag) "refs/tags/" else "refs/heads/") + name
     return revision
 }
 
