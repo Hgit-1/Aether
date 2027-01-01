@@ -41,6 +41,9 @@ val nightlyKeystoreFile = localOrEnv("nightly.storeFile", "NIGHTLY_KEYSTORE_FILE
 val nightlyKeystorePassword = localOrEnv("nightly.storePassword", "NIGHTLY_KEYSTORE_PASSWORD")
 val nightlyKeyAlias = localOrEnv("nightly.keyAlias", "NIGHTLY_KEY_ALIAS")
 val nightlyKeyPassword = localOrEnv("nightly.keyPassword", "NIGHTLY_KEY_PASSWORD")
+val hasPersistentSigning = listOf(
+    nightlyKeystoreFile, nightlyKeystorePassword, nightlyKeyAlias, nightlyKeyPassword,
+).all(String::isNotBlank)
 val appVersionName = providers.gradleProperty("aether.versionName")
     .orNull
     ?.trim()
@@ -149,12 +152,7 @@ android {
 
     signingConfigs {
         create("nightly") {
-            if (
-                nightlyKeystoreFile.isNotBlank() &&
-                nightlyKeystorePassword.isNotBlank() &&
-                nightlyKeyAlias.isNotBlank() &&
-                nightlyKeyPassword.isNotBlank()
-            ) {
+            if (hasPersistentSigning) {
                 storeFile = file(nightlyKeystoreFile)
                 storePassword = nightlyKeystorePassword
                 keyAlias = nightlyKeyAlias
@@ -169,6 +167,11 @@ android {
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/ic_launcher_round"
             manifestPlaceholders["appLabel"] = "@string/app_name"
+            signingConfig = if (hasPersistentSigning) {
+                signingConfigs.getByName("nightly")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
 
         create("demo") {
@@ -203,7 +206,7 @@ android {
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher_nightly"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/ic_launcher_nightly_round"
             manifestPlaceholders["appLabel"] = "@string/nightly_app_name"
-            signingConfig = if (nightlyKeystoreFile.isNotBlank()) {
+            signingConfig = if (hasPersistentSigning) {
                 signingConfigs.getByName("nightly")
             } else {
                 signingConfigs.getByName("debug")
