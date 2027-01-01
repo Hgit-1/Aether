@@ -4,7 +4,7 @@
     <string name="project_browser_close_tab">Close %1$s</string>
     <string name="project_browser_changes">Changes</string>
     <string name="project_browser_terminal">Terminal</string>
-    <string name="project_browser_pages">Pages</string>
+    <string name="project_browser_pages">Web preview</string>
     <string name="project_browser_ask_url">Question about this webpage: %1$s</string>
     <string name="project_browser_search_hint">Search files or enter URL</string>
     <string name="project_browser_search_error">No matching file or valid URL.</string>
@@ -19,4 +19,6 @@
     <string name="project_browser_surface_unavailable">Could not embed this preview. You can still open it in the app browser.</string>
     <string name="project_browser_surface_retry">Retry in tab</string>
     <string name="project_web_native_connecting">Connecting tab preview…</string>
+    <string name="project_browser_workspace">Workspace</string>
+    <string name="project_browser_quick_access">Quick access</string>
 </resources>

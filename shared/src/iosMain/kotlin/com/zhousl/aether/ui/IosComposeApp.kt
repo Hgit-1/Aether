@@ -4032,6 +4032,7 @@ fun IosComposeApp(
                     },
                     selectedSessionId = sessionId,
                     composerSessionKey = currentSession.composerKey,
+                    quotaAccounts = providerConfigsSnapshot,
                     messages = messages,
                     pendingTurns = queuedTurns,
                     runtime = runtime,
@@ -5965,6 +5966,7 @@ private fun SharedChatScreen(
     sessions: List<SharedConversationSummary>,
     selectedSessionId: String,
     composerSessionKey: String,
+    quotaAccounts: List<LlmProviderConfig>,
     messages: List<SharedChatMessage>,
     pendingTurns: List<SharedPendingTurn>,
     runtime: MultiplatformLocalRuntime,
@@ -6735,6 +6737,7 @@ private fun SharedChatScreen(
                 )
                 SharedComposer(
                     sessionKey = composerSessionKey,
+                    quotaAccount = quotaAccounts.firstOrNull { it.id == modelOptions.findModelOption(selectedModelKey)?.providerConfigId },
                     sessionStats = sessionStats,
                     showSessionStats = showSessionStats,
                     composerState = composerState,
@@ -7231,6 +7234,7 @@ private fun sharedReasoningEffortLabel(effort: String): String = when (effort.tr
 @Composable
 private fun SharedComposer(
     sessionKey: String,
+    quotaAccount: LlmProviderConfig?,
     sessionStats: ConversationSessionStats,
     showSessionStats: Boolean = true,
     composerState: SharedSessionUiState,
@@ -7660,6 +7664,7 @@ private fun SharedComposer(
                                         },
                                     )
                                 }
+                                CodexUsageButton(quotaAccount)
                                 Spacer(Modifier.width(8.dp))
                                 if (showPauseButton) {
                                     SharedComposerPauseButton(onStop)

@@ -1,0 +1,12 @@
+<resources>
+    <string name="codex_remaining">Codex · оставшаяся квота</string>
+    <string name="codex_short">5 часов</string>
+    <string name="codex_week">Неделя</string>
+    <string name="codex_age">Обновлено %1$d мин назад</string>
+    <string name="codex_reset">Сброс через %1$d ч %2$d мин</string>
+    <string name="codex_reset_days">Сброс через %1$d д %2$d ч</string>
+    <string name="codex_window_minutes">%1$d мин</string>
+    <string name="codex_unavailable">Не удалось получить квоту. Проверьте аккаунт на официальной странице использования.</string>
+    <string name="codex_stale">Не удалось обновить. Показаны последние доступные значения.</string>
+    <string name="codex_dashboard">Открыть официальную статистику</string>
+</resources>

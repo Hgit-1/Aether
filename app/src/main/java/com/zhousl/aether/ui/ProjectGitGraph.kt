@@ -19,11 +19,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +61,7 @@ import org.json.JSONObject
 internal interface ProjectGitGraphSource {
     suspend fun graph(): ProjectGitGraphData
     suspend fun commitDiff(commitId: String): String
+    suspend fun currentBranch(): String? = graph().branch
 }
 
 internal data class ProjectGitGraphData(val branch: String?, val rows: List<ProjectGitGraphRow>)
@@ -64,6 +70,8 @@ internal data class ProjectGitGraphRow(
     val parents: List<String>,
     val refs: List<String> = emptyList(),
     val subject: String = "",
+    val author: String = "",
+    val committedAt: String = "",
 )
 
 private const val MaxGraphOutput = 96_000
@@ -81,14 +89,16 @@ internal fun parseProjectGitGraph(output: String): ProjectGitGraphData {
     val rows = mutableListOf<ProjectGitGraphRow>()
     while (source.hasNext() && rows.size < MaxGraphRows) {
         val line = source.next()
-        val fields = line.split('\u001f', limit = 4)
-        if (fields.size != 4 || !isProjectGitCommitId(fields[0])) continue
+        val fields = line.split('\u001f', limit = 6)
+        if (fields.size < 4 || !isProjectGitCommitId(fields[0])) continue
         val parents = fields[1].split(' ').filter(::isProjectGitCommitId).distinct().take(80)
         val refs = fields[2].split(", ").filter { it.isNotBlank() }.map {
             it.replace("refs/heads/", "").replace("refs/remotes/", "")
                 .filterNot(Char::isISOControl).take(100)
         }.take(6)
-        rows += ProjectGitGraphRow(fields[0], parents, refs, fields[3].filterNot(Char::isISOControl).take(240))
+        val author = fields.getOrNull(4)?.filterNot(Char::isISOControl)?.trim()?.take(80).orEmpty()
+        val committedAt = fields.getOrNull(5)?.filterNot(Char::isISOControl)?.trim()?.take(24).orEmpty()
+        rows += ProjectGitGraphRow(fields[0], parents, refs, fields[3].filterNot(Char::isISOControl).take(240), author, committedAt)
     }
     return ProjectGitGraphData(branch?.take(120), rows)
 }
@@ -142,10 +152,16 @@ internal fun projectGitGraphCommand(): String = ProjectGitReadPrelude + """
     |branch=${'$'}(git_read symbolic-ref --quiet --short HEAD) || branch=''
     |printf 'branch:%s\n' "${'$'}branch"
     |if git_read rev-parse --verify --quiet HEAD >/dev/null; then
-    |    git_read log --topo-order --max-count=80 --branches HEAD --no-color --no-show-signature --decorate=full --decorate-refs=HEAD --decorate-refs='refs/heads/*' --format='%H%x1f%P%x1f%D%x1f%s' -- | { head -c 96000; cat >/dev/null; }
+    |    git_read log --topo-order --max-count=80 --branches HEAD --no-color --no-show-signature --decorate=full --decorate-refs=HEAD --decorate-refs='refs/heads/*' --format='%H%x1f%P%x1f%D%x1f%s%x1f%an%x1f%as' -- | { head -c 96000; cat >/dev/null; }
     |else
-    |    git_read log --topo-order --max-count=80 --branches --no-color --no-show-signature --decorate=full --decorate-refs=HEAD --decorate-refs='refs/heads/*' --format='%H%x1f%P%x1f%D%x1f%s' -- | { head -c 96000; cat >/dev/null; }
+    |    git_read log --topo-order --max-count=80 --branches --no-color --no-show-signature --decorate=full --decorate-refs=HEAD --decorate-refs='refs/heads/*' --format='%H%x1f%P%x1f%D%x1f%s%x1f%an%x1f%as' -- | { head -c 96000; cat >/dev/null; }
     |fi
+""".trimMargin()
+
+internal fun projectGitBranchCommand(): String = ProjectGitReadPrelude + """
+    |
+    |branch=${'$'}(git_read symbolic-ref --quiet --short HEAD) || branch=''
+    |printf 'branch:%s\n' "${'$'}branch"
 """.trimMargin()
 
 internal fun projectGitCommitDiffCommand(commitId: String): String {
@@ -181,6 +197,9 @@ internal fun alpineProjectGitGraphSource(runtime: AlpineRuntime, project: String
 
         override suspend fun graph(): ProjectGitGraphData = parseProjectGitGraph(execute(projectGitGraphCommand(), MaxGraphOutput + 140))
 
+        override suspend fun currentBranch(): String? =
+            parseProjectGitGraph(execute(projectGitBranchCommand(), 256)).branch
+
         override suspend fun commitDiff(commitId: String): String =
             execute(projectGitCommitDiffCommand(commitId), MaxCommitDiff)
     }
@@ -201,6 +220,8 @@ internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier =
     var graphError by remember(source) { mutableStateOf<String?>(null) }
     var diffError by remember(source) { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(source, reload, reloadToken) {
         history = null
         graphError = null
@@ -264,26 +285,52 @@ internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier =
                 graphError != null -> GraphStatus(graphError.orEmpty()) { reload++ }
                 current == null -> GraphBusy()
                 else -> {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(current.branch?.let { stringResource(R.string.project_git_current, it) }
                             ?: stringResource(R.string.project_git_detached), Modifier.weight(1f),
                             style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        TextButton(onClick = { reload++ }) { Text(stringResource(R.string.project_git_refresh)) }
+                        IconButton(onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) query = ""
+                        }, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Rounded.Search, stringResource(R.string.project_git_search), Modifier.size(18.dp))
+                        }
                     }
+                    if (searchOpen) OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it.take(120) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        placeholder = { Text(stringResource(R.string.project_git_search_hint)) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(17.dp)) },
+                        singleLine = true,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    )
                     HorizontalDivider()
                     if (current.rows.isEmpty()) GraphStatus(stringResource(R.string.project_git_empty))
                     else {
                         val layout = remember(current.rows) { layoutProjectGitLanes(current.rows) }
+                        val visible = remember(layout, query) {
+                            val needle = query.trim()
+                            if (needle.isEmpty()) layout else layout.filter { row ->
+                                val commit = row.commit
+                                commit.subject.contains(needle, ignoreCase = true) ||
+                                    commit.commitId.startsWith(needle, ignoreCase = true) ||
+                                    commit.author.contains(needle, ignoreCase = true) ||
+                                    commit.committedAt.contains(needle, ignoreCase = true) ||
+                                    commit.refs.any { it.contains(needle, ignoreCase = true) }
+                            }
+                        }
                         val laneWidth = layout.maxOf { row ->
                             maxOf(row.lane, row.through.maxOrNull() ?: 0, row.parentLanes.maxOrNull() ?: 0)
                         } + 1
-                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                            itemsIndexed(layout, key = { _, row -> row.commit.commitId }) { _, row ->
+                        if (visible.isEmpty()) GraphStatus(stringResource(R.string.project_git_search_empty))
+                        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                            itemsIndexed(visible, key = { _, row -> row.commit.commitId }) { _, row ->
                                 val commit = row.commit
                                 val isHead = commit.refs.any { it == "HEAD" || it.startsWith("HEAD -> ") }
                                 val headColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
                                 Row(
-                                    Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 58.dp)
+                                    Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 64.dp)
                                         .then(if (isHead) Modifier.background(headColor) else Modifier)
                                         .clickable { selection = commit.commitId }
                                         .padding(horizontal = 4.dp),
@@ -291,11 +338,17 @@ internal fun ProjectGitGraph(source: ProjectGitGraphSource, modifier: Modifier =
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     ProjectGitLaneGlyph(row, laneWidth)
-                                    Column(Modifier.weight(1f).padding(vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(commit.subject.ifBlank { commit.commitId.take(12) }, maxLines = 2,
                                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                                        Text(commit.commitId.take(8), style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Monospace)
+                                        val meta = listOfNotNull(
+                                            commit.commitId.take(8).takeIf(String::isNotBlank),
+                                            commit.author.takeIf(String::isNotBlank),
+                                            commit.committedAt.takeIf(String::isNotBlank),
+                                        ).joinToString(" · ")
+                                        Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         if (commit.refs.isNotEmpty()) Row(
                                             Modifier.horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),

@@ -12,4 +12,7 @@
     <string name="project_changes_untracked">Untracked file. Open it in Files to view its contents.</string>
     <string name="project_changes_limited">Showing a limited preview. Line counts reflect the visible patch.</string>
     <string name="project_changes_previous_path">Previously: %1$s</string>
+    <string name="project_changes_clean_title">Working tree clean</string>
+    <string name="project_changes_view_history">View commit history</string>
+    <string name="project_changes_browse_files">Browse files</string>
 </resources>

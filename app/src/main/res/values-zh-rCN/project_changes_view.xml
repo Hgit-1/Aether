@@ -12,4 +12,7 @@
     <string name="project_changes_untracked">此文件尚未被跟踪。可从「文件」页打开查看。</string>
     <string name="project_changes_limited">预览已截断，行数仅统计当前显示的差异。</string>
     <string name="project_changes_previous_path">原路径：%1$s</string>
+    <string name="project_changes_clean_title">工作区干净</string>
+    <string name="project_changes_view_history">查看提交历史</string>
+    <string name="project_changes_browse_files">浏览文件</string>
 </resources>

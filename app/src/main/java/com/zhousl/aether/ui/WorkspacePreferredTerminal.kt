@@ -1,12 +1,17 @@
 package com.zhousl.aether.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +35,26 @@ internal fun WorkspacePreferredTerminal(
         return
     }
     if (runtime == LocalRuntimeId.Termux && terminalReady && termuxContent != null) {
-        termuxContent()
+        Column(Modifier.fillMaxSize()) {
+            Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.workspace_terminal_runtime_mismatch),
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    TextButton(onClick = onOpenRuntimeSettings) {
+                        Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Box(Modifier.weight(1f)) { termuxContent() }
+        }
         return
     }
 

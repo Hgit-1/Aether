@@ -15,7 +15,7 @@ class ProjectGitGraphTest {
     fun parsesCommitParentsAndHead() {
         val output = listOf(
             "branch:main",
-            "$first\u001f$second $base\u001fHEAD -> refs/heads/main\u001fMain change",
+            "$first\u001f$second $base\u001fHEAD -> refs/heads/main\u001fMain change\u001fAda\u001f2026-12-29",
             "$second\u001f$base\u001frefs/heads/topic\u001fTopic change",
             "$base\u001f\u001f\u001fShared base",
         ).joinToString("\n")
@@ -25,7 +25,12 @@ class ProjectGitGraphTest {
         assertEquals(listOf("HEAD -> main"), data.rows[0].refs)
         assertEquals(listOf("topic"), data.rows[1].refs)
         assertEquals(listOf(second, base), data.rows[0].parents)
+        assertEquals("Ada", data.rows[0].author)
+        assertEquals("2026-12-29", data.rows[0].committedAt)
+        assertEquals("", data.rows[1].author)
         assertTrue(projectGitGraphCommand().contains("%P"))
+        assertTrue(projectGitGraphCommand().contains("%an%x1f%as"))
+        assertTrue(projectGitBranchCommand().contains("symbolic-ref"))
     }
 
     @Test

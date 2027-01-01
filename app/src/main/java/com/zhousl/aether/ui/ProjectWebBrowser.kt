@@ -528,20 +528,19 @@ internal fun ProjectWebBrowser(
         if (!useEmbeddedSurface) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val narrow = maxWidth < 600.dp
             if (narrow) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ProjectWebNav(back, forward, current != null && isolatedWebSupported, { browser?.goBack() },
+                        { browser?.goForward() }, ::reloadPage)
                     ProjectWebAddress(address, invalid, { address = it.take(2_049); invalid = false }, { editing = it }, ::openAddress,
-                        Modifier.fillMaxWidth())
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ProjectWebNav(back, forward, current != null && isolatedWebSupported, { browser?.goBack() },
-                            { browser?.goForward() }, ::reloadPage)
-                        Box(Modifier.weight(1f))
-                        if (isolatedWebSupported) ProjectWebAsk(current, picking, ::togglePicker)
-                        ProjectWebMore(current, more, { more = it }, { current?.let(onAskPage) },
-                            { current?.let(::openExternally) }, ::openStaticPreview, useEmbeddedSurface,
-                            scriptEnabled = if (isolatedWebSupported) scriptEnabled else null,
-                            onToggleScripts = { changeSiteScripts(!scriptEnabled) },
-                            onSeparateWindow = if (canOpenSecondary) { { current?.let(::openIsolated) } } else null)
-                    }
+                        Modifier.weight(1f))
+                    ProjectWebMore(current, more, { more = it }, { current?.let(onAskPage) },
+                        { current?.let(::openExternally) }, ::openStaticPreview, useEmbeddedSurface,
+                        scriptEnabled = if (isolatedWebSupported) scriptEnabled else null,
+                        onToggleScripts = { changeSiteScripts(!scriptEnabled) },
+                        onSeparateWindow = if (canOpenSecondary) { { current?.let(::openIsolated) } } else null,
+                        onPick = if (isolatedWebSupported) ::togglePicker else null,
+                        picking = picking)
                 }
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
@@ -992,6 +991,8 @@ private fun ProjectWebMore(
     scriptEnabled: Boolean?,
     onToggleScripts: () -> Unit,
     onSeparateWindow: (() -> Unit)?,
+    onPick: (() -> Unit)? = null,
+    picking: Boolean = false,
 ) {
     Box {
         IconButton(onClick = { setExpanded(!expanded) }, modifier = Modifier.size(40.dp)) {
@@ -1002,6 +1003,11 @@ private fun ProjectWebMore(
                 text = { Text(stringResource(if (scriptEnabled) R.string.project_web_scripts_disable else R.string.project_web_scripts_enable)) },
                 enabled = url != null,
                 onClick = { setExpanded(false); onToggleScripts() },
+            )
+            if (onPick != null) DropdownMenuItem(
+                text = { Text(stringResource(if (picking) R.string.project_web_annotations_exit else R.string.project_web_annotations_select)) },
+                enabled = url != null,
+                onClick = { setExpanded(false); onPick() },
             )
             DropdownMenuItem(text = { Text(stringResource(R.string.project_web_annotations_static_open)) }, enabled = url != null,
                 onClick = { setExpanded(false); onStatic() })

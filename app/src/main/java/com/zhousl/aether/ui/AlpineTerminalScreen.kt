@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -210,6 +212,7 @@ private fun AlpineTerminalBody(
     val launchSpec by rememberUpdatedState(createLaunchSpec)
     var previousProcess by rememberSaveable { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
+    var extraKeys by rememberSaveable { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf("") }
     var termuxFailure by remember { mutableStateOf<TermuxInlineFailure?>(null) }
     val launchFailed = stringResource(R.string.workspace_terminal_launch_failed)
@@ -263,7 +266,14 @@ private fun AlpineTerminalBody(
             if (workspace) Modifier else Modifier.imePadding().navigationBarsPadding(),
         ),
     ) {
-        TerminalTopBar(if (workspace) runtimeLabel else holder.title, holder.startedIn, workspace, onBack)
+        TerminalTopBar(
+            title = if (workspace) runtimeLabel else holder.title,
+            startedIn = holder.startedIn,
+            workspace = workspace,
+            onBack = onBack,
+            extraKeysVisible = extraKeys,
+            onToggleExtraKeys = if (workspace) ({ extraKeys = !extraKeys }) else null,
+        )
 
         when {
             status != null -> Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -324,7 +334,7 @@ private fun AlpineTerminalBody(
             )
         }
 
-        if (status == null) CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        if (status == null && (!workspace || extraKeys)) CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
             TerminalExtraKeysBar(
                 terminalView = terminalView,
                 terminalSession = terminal,
@@ -338,29 +348,37 @@ private fun AlpineTerminalBody(
 }
 
 @Composable
-private fun TerminalTopBar(title: String, startedIn: String, workspace: Boolean, onBack: () -> Unit) {
+private fun TerminalTopBar(
+    title: String,
+    startedIn: String,
+    workspace: Boolean,
+    onBack: () -> Unit,
+    extraKeysVisible: Boolean = true,
+    onToggleExtraKeys: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .then(if (workspace) Modifier else Modifier.statusBarsPadding())
             .background(AetherBackground.copy(alpha = 0.86f))
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = if (workspace) 14.dp else 16.dp, vertical = if (workspace) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier.padding(end = 12.dp).background(AetherSurface, CircleShape)
-                .clickable(onClick = onBack).padding(10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = if (workspace) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = if (workspace) stringResource(R.string.workspace_terminal_close)
-                    else stringResource(R.string.project_viewer_back),
-                tint = AetherOnSurface,
-                modifier = Modifier.padding(2.dp),
-            )
+        if (!workspace) {
+            Box(
+                modifier = Modifier.padding(end = 12.dp).background(AetherSurface, CircleShape)
+                    .clickable(onClick = onBack).padding(10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.project_viewer_back),
+                    tint = AetherOnSurface,
+                    modifier = Modifier.padding(2.dp),
+                )
+            }
         }
-        Column {
-            Text(text = title, color = AetherOnSurface)
+        Column(Modifier.weight(1f)) {
+            Text(text = title, color = AetherOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (workspace && startedIn.isNotBlank()) Text(
                 text = stringResource(R.string.workspace_terminal_cwd, startedIn),
                 color = AetherOnSurfaceVariant,
@@ -368,6 +386,21 @@ private fun TerminalTopBar(title: String, startedIn: String, workspace: Boolean,
                 overflow = TextOverflow.Ellipsis,
                 fontSize = 12.sp,
             )
+        }
+        if (onToggleExtraKeys != null) {
+            Box(
+                modifier = Modifier.padding(start = 8.dp)
+                    .background(if (extraKeysVisible) AetherOnSurfaceVariant.copy(alpha = 0.22f) else AetherSurface, CircleShape)
+                    .clickable(onClick = onToggleExtraKeys).padding(9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Terminal,
+                    contentDescription = stringResource(if (extraKeysVisible) R.string.workspace_terminal_hide_keys else R.string.workspace_terminal_show_keys),
+                    tint = if (extraKeysVisible) AetherOnSurface else AetherOnSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -443,7 +476,7 @@ private fun ExtraKey(
                 shape = RoundedCornerShape(6.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 11.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

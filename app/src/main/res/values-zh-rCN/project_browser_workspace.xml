@@ -4,7 +4,7 @@
     <string name="project_browser_close_tab">关闭标签页：%1$s</string>
     <string name="project_browser_changes">变更</string>
     <string name="project_browser_terminal">终端</string>
-    <string name="project_browser_pages">页面</string>
+    <string name="project_browser_pages">网页预览</string>
     <string name="project_browser_ask_url">关于这个网页的提问：%1$s</string>
     <string name="project_browser_search_hint">搜索文件或输入 URL</string>
     <string name="project_browser_search_error">没有匹配的文件，也不是有效网址。</string>
@@ -19,4 +19,6 @@
     <string name="project_browser_surface_unavailable">未能将预览嵌入标签页，仍可用应用内浏览器打开。</string>
     <string name="project_browser_surface_retry">重试同页预览</string>
     <string name="project_web_native_connecting">正在连接同页预览…</string>
+    <string name="project_browser_workspace">工作区</string>
+    <string name="project_browser_quick_access">快捷访问</string>
 </resources>

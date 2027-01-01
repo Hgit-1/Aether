@@ -183,8 +183,11 @@ private data class ComposerQuotaSegment(
 
 @Composable
 internal fun ComposerQuotaButton(account: LlmProviderConfig?) {
-    // A manual account balance is not a subscription window, and GPT has no native quota source.
     val activeAccount = account ?: return
+    if (activeAccount.piProviderId == "openai-codex") {
+        CodexUsageButton(activeAccount)
+        return
+    }
     val apiKey = activeAccount.openCodeQuotaCredential() ?: return
     val context = LocalContext.current
     val cache = rememberOpenCodeQuotaCache()

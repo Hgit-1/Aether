@@ -14,4 +14,7 @@
     <string name="project_git_refresh">Refresh</string>
     <string name="project_git_empty">No commits yet.</string>
     <string name="project_git_history_limited">Up to 80 recent commits from local branches and HEAD.</string>
+    <string name="project_git_search">Search commits</string>
+    <string name="project_git_search_hint">Message, author, branch or commit</string>
+    <string name="project_git_search_empty">No matching commits.</string>
 </resources>

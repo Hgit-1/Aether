@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -133,7 +139,7 @@ private const val MaxDirectoryEntries = 1_000
 internal data class ProjectViewerDocument(val name: String, val open: () -> Unit)
 
 internal enum class ViewerTab(val label: Int, val icon: ImageVector) {
-    Start(R.string.project_browser_new_tab, Icons.Rounded.Add),
+    Start(R.string.project_browser_new_tab, Icons.Rounded.Home),
     Files(R.string.project_viewer_tab_files, Icons.Rounded.Folder),
     File(R.string.project_viewer_tab_files, Icons.Rounded.Description),
     Diff(R.string.project_browser_changes, Icons.Rounded.CompareArrows),
@@ -331,26 +337,28 @@ internal fun ProjectViewer(
                         val colors = MaterialTheme.colorScheme
                         val label = viewerPageTitle(entry)
                         Row(
-                            Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) colors.surfaceVariant else Color.Transparent),
+                            Modifier.clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) colors.secondaryContainer else Color.Transparent),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
-                                Modifier.heightIn(min = 42.dp)
+                                Modifier.heightIn(min = 40.dp)
                                     .selectable(selected, role = Role.Tab, onClick = { tabs = tabs.copy(active = entry.id) })
-                                    .padding(start = 8.dp, end = 2.dp),
+                                    .padding(start = 10.dp, end = if (selected) 1.dp else 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val tint = if (selected) colors.onSurface else colors.onSurfaceVariant
+                                val tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
                                 Icon(entry.kind.icon, null, Modifier.size(14.dp), tint = tint)
-                                Text(label, color = tint, modifier = Modifier.widthIn(max = 126.dp),
+                                Text(label, color = tint, modifier = Modifier.widthIn(max = if (selected) 138.dp else 118.dp),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            IconButton(onClick = { closeTab(entry.id) }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.Close, stringResource(R.string.project_browser_close_tab, label), Modifier.size(14.dp))
+                            if (selected) {
+                                IconButton(onClick = { closeTab(entry.id) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Rounded.Close, stringResource(R.string.project_browser_close_tab, label), Modifier.size(13.dp))
+                                }
                             }
                         }
                     }
@@ -383,7 +391,10 @@ internal fun ProjectViewer(
                 tabState.SaveableStateProvider(page.id) {
                     when (page.kind) {
                         ViewerTab.Start -> WorkspaceStartPage(
+                            projectName = projectName,
+                            projectRoot = projectRoot,
                             source = source,
+                            gitGraph = gitGraph,
                             documents = documents,
                             openPage = { kind, location -> focusManager.clearFocus(); tabs = tabs.open(kind, location, replace = true) },
                         )
@@ -410,14 +421,29 @@ internal fun ProjectViewer(
                                 },
                             )
                         ViewerTab.Diff -> if (source == null) {
-                            ViewerMessage(stringResource(R.string.project_viewer_diff_no_folder))
+                            WorkspaceEmptyState(
+                                icon = ViewerTab.Diff.icon,
+                                title = stringResource(R.string.project_viewer_diff_no_folder),
+                                message = null,
+                            )
                         } else key(source, reload) {
                             ViewerLoad({
                                 val diff = source.diff()
                                 if (diff.isBlank()) null else withContext(Dispatchers.Default) { parseProjectChanges(diff) }
                             }) { changes ->
-                                if (changes == null) ViewerMessage(stringResource(R.string.project_viewer_empty_diff))
-                                else ProjectChangesView(changes)
+                                if (changes == null) {
+                                    WorkspaceEmptyState(
+                                        icon = Icons.Rounded.CheckCircle,
+                                        title = stringResource(R.string.project_changes_clean_title),
+                                        message = stringResource(R.string.project_viewer_empty_diff),
+                                        primaryAction = stringResource(R.string.project_changes_view_history) to {
+                                            tabs = tabs.open(ViewerTab.Git, replace = tabs.pages.size >= MaxWorkspaceTabs)
+                                        },
+                                        secondaryAction = stringResource(R.string.project_changes_browse_files) to {
+                                            tabs = tabs.open(ViewerTab.Files, replace = tabs.pages.size >= MaxWorkspaceTabs)
+                                        },
+                                    )
+                                } else ProjectChangesView(changes)
                             }
                         }
                         ViewerTab.Web -> WorkspaceWebPage(
@@ -518,19 +544,33 @@ private fun projectBrowserShareableUrl(url: String): String =
 
 @Composable
 private fun WorkspaceStartPage(
+    projectName: String,
+    projectRoot: String?,
     source: ProjectViewerSource?,
+    gitGraph: ProjectGitGraphSource?,
     documents: List<ProjectViewerDocument>,
     openPage: (ViewerTab, String) -> Unit,
 ) {
     val focus = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
     var fileQuery by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf("") }
     var urlMode by rememberSaveable { mutableStateOf(false) }
     var results by remember { mutableStateOf<WorkspaceFileSearchResult?>(null) }
     var invalid by remember { mutableStateOf(false) }
+    var branch by remember(gitGraph, projectRoot) { mutableStateOf<String?>(null) }
     val term = if (urlMode) address.trim() else fileQuery.trim()
     val docMatches = if (urlMode || term.isEmpty()) emptyList()
         else documents.filter { it.name.contains(term, ignoreCase = true) }
+    LaunchedEffect(gitGraph, projectRoot) {
+        branch = try {
+            gitGraph?.currentBranch()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
     LaunchedEffect(source, term, urlMode) {
         results = null
         if (urlMode || source == null || term.isEmpty()) return@LaunchedEffect
@@ -542,88 +582,218 @@ private fun WorkspaceStartPage(
         invalid = candidate == null
         if (candidate != null) { focus.clearFocus(); openPage(ViewerTab.Web, candidate) }
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val columns = if (maxWidth >= 520.dp) 5 else 3
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            item {
-                Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        FilterChip(selected = !urlMode, onClick = { urlMode = false; invalid = false },
-                            label = { Text(stringResource(R.string.workspace_find_files)) })
-                        FilterChip(selected = urlMode, onClick = { urlMode = true; invalid = false },
-                            label = { Text(stringResource(R.string.workspace_open_url)) })
-                    }
-                    OutlinedTextField(
-                        value = if (urlMode) address else fileQuery,
-                        onValueChange = {
-                            if (urlMode) { address = it.take(2048); invalid = false }
-                            else { fileQuery = it.take(2048); results = null }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(if (urlMode) R.string.project_web_address else R.string.workspace_find_files)) },
-                        leadingIcon = { Icon(if (urlMode) ViewerTab.Web.icon else Icons.Rounded.Search, null) },
-                        trailingIcon = { if (urlMode && term.isNotEmpty()) IconButton(onClick = ::submitUrl) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.project_viewer_go), Modifier.size(18.dp))
-                        } },
-                        singleLine = true, isError = urlMode && invalid, shape = RoundedCornerShape(30.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = if (urlMode) ImeAction.Go else ImeAction.Search),
-                        keyboardActions = KeyboardActions(onGo = { submitUrl() }, onSearch = { focus.clearFocus() }),
-                    )
-                    if (urlMode && invalid) Text(stringResource(R.string.project_web_bad_address),
-                        Modifier.padding(5.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                    if (!urlMode) {
-                        val scope = if (source == null) R.string.workspace_search_scope_chat else R.string.workspace_search_scope_project
-                        Text(stringResource(scope), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall)
-                        if (term.isNotEmpty() && source != null && results == null) {
-                            Text(stringResource(R.string.workspace_search_running), Modifier.padding(top = 4.dp),
-                                style = MaterialTheme.typography.labelSmall)
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        item {
+            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surfaceVariant.copy(alpha = 0.36f),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                                .background(colors.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Folder, null, Modifier.size(20.dp), tint = colors.primary)
                         }
-                        results?.let { search ->
-                            Text(stringResource(R.string.workspace_search_scanned, search.searchedFolders),
-                                Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
-                            if (search.limited) Text(stringResource(R.string.workspace_search_limited), style = MaterialTheme.typography.labelSmall)
-                            if (search.timedOut) Text(stringResource(R.string.workspace_search_timeout), style = MaterialTheme.typography.labelSmall)
-                            if (search.unreadableFolders > 0) Text(
-                                stringResource(R.string.workspace_search_unreadable, search.unreadableFolders),
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                projectName.ifBlank { stringResource(R.string.project_browser_workspace) },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                projectRoot ?: stringResource(R.string.project_viewer_no_folder),
                                 style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (term.isNotEmpty() && docMatches.isEmpty() &&
-                            (source == null || results?.files?.isEmpty() == true)) {
-                            Text(stringResource(R.string.workspace_search_none), Modifier.padding(top = 4.dp),
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (docMatches.size > 6) Text(stringResource(R.string.workspace_search_attachment_limit),
-                            style = MaterialTheme.typography.labelSmall)
-                        docMatches.take(6).forEach { document -> ViewerFileRow(document.name, false, document.open) }
-                        results?.files.orEmpty().forEach { path -> ViewerFileRow(path, false) { openPage(ViewerTab.File, path) } }
-                    }
-                    Spacer(Modifier.height(22.dp))
-                    Text(stringResource(R.string.project_browser_open), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 1.dp, bottom = 8.dp), style = MaterialTheme.typography.labelMedium)
-                    listOf(ViewerTab.Web, ViewerTab.Diff, ViewerTab.Terminal, ViewerTab.Files, ViewerTab.Git).chunked(columns)
-                        .forEach { row ->
-                            Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                row.forEach { tab ->
-                                    val label = stringResource(tab.kindShortcutLabel())
-                                    Column(
-                                        Modifier.weight(1f).heightIn(min = 67.dp).clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable(role = Role.Button) { openPage(tab, "") }.padding(11.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(tab.icon, null, Modifier.size(17.dp))
-                                        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                    }
+                        if (!branch.isNullOrBlank()) {
+                            Surface(shape = RoundedCornerShape(9.dp), color = colors.secondaryContainer) {
+                                Row(
+                                    Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(ViewerTab.Git.icon, null, Modifier.size(13.dp), tint = colors.onSecondaryContainer)
+                                    Text(
+                                        branch.orEmpty(), modifier = Modifier.widthIn(max = 124.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSecondaryContainer,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    FilterChip(selected = !urlMode, onClick = { urlMode = false; invalid = false },
+                        label = { Text(stringResource(R.string.workspace_find_files)) })
+                    FilterChip(selected = urlMode, onClick = { urlMode = true; invalid = false },
+                        label = { Text(stringResource(R.string.workspace_open_url)) })
+                }
+                OutlinedTextField(
+                    value = if (urlMode) address else fileQuery,
+                    onValueChange = {
+                        if (urlMode) { address = it.take(2048); invalid = false }
+                        else { fileQuery = it.take(2048); results = null }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(if (urlMode) R.string.project_web_address else R.string.project_browser_search_hint)) },
+                    leadingIcon = { Icon(if (urlMode) ViewerTab.Web.icon else Icons.Rounded.Search, null) },
+                    trailingIcon = { if (urlMode && term.isNotEmpty()) IconButton(onClick = ::submitUrl) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.project_viewer_go), Modifier.size(18.dp))
+                    } },
+                    singleLine = true, isError = urlMode && invalid, shape = RoundedCornerShape(30.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = if (urlMode) ImeAction.Go else ImeAction.Search),
+                    keyboardActions = KeyboardActions(onGo = { submitUrl() }, onSearch = { focus.clearFocus() }),
+                )
+                if (urlMode && invalid) Text(stringResource(R.string.project_web_bad_address),
+                    color = colors.error, style = MaterialTheme.typography.labelSmall)
+                if (!urlMode) {
+                    val scope = if (source == null) R.string.workspace_search_scope_chat else R.string.workspace_search_scope_project
+                    Text(stringResource(scope), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    if (term.isNotEmpty() && source != null && results == null) {
+                        Text(stringResource(R.string.workspace_search_running),
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    }
+                    results?.let { search ->
+                        Text(stringResource(R.string.workspace_search_scanned, search.searchedFolders),
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        if (search.limited) Text(stringResource(R.string.workspace_search_limited), style = MaterialTheme.typography.labelSmall)
+                        if (search.timedOut) Text(stringResource(R.string.workspace_search_timeout), style = MaterialTheme.typography.labelSmall)
+                        if (search.unreadableFolders > 0) Text(
+                            stringResource(R.string.workspace_search_unreadable, search.unreadableFolders),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    if (term.isNotEmpty() && docMatches.isEmpty() &&
+                        (source == null || results?.files?.isEmpty() == true)) {
+                        Text(stringResource(R.string.workspace_search_none), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (docMatches.size > 6) Text(stringResource(R.string.workspace_search_attachment_limit),
+                        style = MaterialTheme.typography.labelSmall)
+                    docMatches.take(6).forEach { document -> ViewerFileRow(document.name, false, document.open) }
+                    results?.files.orEmpty().forEach { path -> ViewerFileRow(path, false) { openPage(ViewerTab.File, path) } }
+                }
+                Text(
+                    stringResource(R.string.project_browser_quick_access),
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, start = 1.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                listOf(ViewerTab.Files, ViewerTab.Terminal, ViewerTab.Git, ViewerTab.Diff).chunked(2).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { tab ->
+                            WorkspaceQuickCard(tab, Modifier.weight(1f)) { openPage(tab, "") }
+                        }
+                    }
+                }
+                WorkspaceQuickCard(ViewerTab.Web, Modifier.fillMaxWidth(), wide = true) { openPage(ViewerTab.Web, "") }
+                if (!urlMode && term.isEmpty() && documents.isNotEmpty()) {
+                    Text(
+                        stringResource(R.string.project_viewer_chat_documents),
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp, start = 1.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    documents.take(4).forEach { document -> ViewerFileRow(document.name, false, document.open) }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceQuickCard(tab: ViewerTab, modifier: Modifier, wide: Boolean = false, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(tab.kindShortcutLabel())
+    val base = modifier.clip(RoundedCornerShape(16.dp))
+        .background(colors.surfaceVariant.copy(alpha = 0.52f))
+        .clickable(role = Role.Button, onClick = onClick)
+    if (wide) {
+        Row(
+            base.heightIn(min = 54.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(colors.primary.copy(alpha = 0.13f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(tab.icon, null, Modifier.size(17.dp), tint = colors.primary)
+            }
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+        }
+    } else {
+        Column(
+            base.heightIn(min = 76.dp).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(colors.primary.copy(alpha = 0.13f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(tab.icon, null, Modifier.size(17.dp), tint = colors.primary)
+            }
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceEmptyState(
+    icon: ImageVector,
+    title: String,
+    message: String?,
+    primaryAction: Pair<String, () -> Unit>? = null,
+    secondaryAction: Pair<String, () -> Unit>? = null,
+) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (!message.isNullOrBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                message,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        if (primaryAction != null || secondaryAction != null) {
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                primaryAction?.let { (label, action) ->
+                    androidx.compose.material3.FilledTonalButton(onClick = action) { Text(label) }
+                }
+                secondaryAction?.let { (label, action) ->
+                    TextButton(onClick = action) { Text(label) }
                 }
             }
         }
@@ -646,9 +816,7 @@ private fun WorkspaceFiles(source: ProjectViewerSource?, documents: List<Project
             }
             return@Column
         }
-        ViewerLocation(directory.ifBlank { "." }, if (directory.isNotEmpty()) {
-            { directory = directory.substringBeforeLast('/', "") }
-        } else null)
+        WorkspaceBreadcrumbs(directory) { directory = it }
         key(source, directory, reload) {
             val requestedDirectory = directory
             ViewerLoad({
@@ -772,27 +940,84 @@ private fun ViewerSectionTitle(label: String) {
 }
 
 @Composable
-private fun ViewerFileRow(name: String, folder: Boolean, open: () -> Unit) {
-    TextButton(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = open,
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+private fun WorkspaceBreadcrumbs(path: String, onNavigate: (String) -> Unit) {
+    val parts = remember(path) { path.split('/').filter(String::isNotEmpty) }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (folder) Icons.Rounded.Folder else Icons.Rounded.Description, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val colors = MaterialTheme.colorScheme
+        Text(
+            stringResource(R.string.project_browser_workspace),
+            modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable(role = Role.Button) { onNavigate("") }
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
+        )
+        var target = ""
+        parts.forEach { part ->
+            target = if (target.isEmpty()) part else "$target/$part"
+            val destination = target
+            Text("/", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            Text(
+                part,
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable(role = Role.Button) { onNavigate(destination) }
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                color = colors.onSurface, style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 @Composable
-private fun ViewerLocation(path: String, onUp: (() -> Unit)?) {
-    Row(Modifier.padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onUp != null) TextButton(onClick = onUp) { Text(stringResource(R.string.project_viewer_up)) }
-        Text(path, Modifier.weight(1f).padding(6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelMedium)
+private fun ViewerFileRow(name: String, folder: Boolean, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val fileName = name.substringAfterLast('/').ifEmpty { name }
+    val parent = name.substringBeforeLast('/', "")
+    TextButton(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = open,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceVariant.copy(alpha = 0.52f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    viewerFileIcon(name, folder), null, Modifier.size(17.dp),
+                    tint = if (folder) colors.primary else viewerFileTint(name, colors),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(fileName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                if (parent.isNotEmpty()) Text(
+                    parent, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
     }
+}
+
+private fun viewerFileIcon(name: String, folder: Boolean): ImageVector {
+    if (folder) return Icons.Rounded.Folder
+    return when (name.substringAfterLast('.', "").lowercase()) {
+        "kt", "kts", "java", "ts", "tsx", "js", "jsx", "py", "rs", "go", "c", "cc", "cpp", "h", "hpp", "swift",
+        "sh", "bash", "zsh", "json", "jsonc", "xml", "yaml", "yml", "toml", "gradle", "properties", "css", "scss", "html", "htm" ->
+            Icons.Rounded.Code
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "heic" -> Icons.Rounded.Image
+        else -> Icons.Rounded.Description
+    }
+}
+
+private fun viewerFileTint(name: String, colors: androidx.compose.material3.ColorScheme): Color = when {
+    name.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "heic") ->
+        colors.tertiary
+    else -> colors.onSurfaceVariant
 }
 
 @Composable

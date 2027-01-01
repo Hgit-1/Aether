@@ -14,4 +14,7 @@
     <string name="project_git_refresh">刷新</string>
     <string name="project_git_empty">还没有提交记录。</string>
     <string name="project_git_history_limited">显示本地分支与 HEAD 的最近 80 条提交。</string>
+    <string name="project_git_search">搜索提交</string>
+    <string name="project_git_search_hint">提交信息、作者、分支或哈希</string>
+    <string name="project_git_search_empty">没有匹配的提交。</string>
 </resources>

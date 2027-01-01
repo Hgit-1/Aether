@@ -138,69 +138,67 @@ internal fun WorkspaceEmbeddedBrowser(
 
     Column(Modifier.fillMaxSize()) {
         Surface(color = palette.background) {
-            Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 8.dp, top = 5.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = palette.surfaceVariant.copy(alpha = .36f),
-                    border = BorderStroke(1.dp, if (invalid) palette.error else palette.outlineVariant),
-                ) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicTextField(
-                            value = address, onValueChange = { address = it.take(2048); invalid = false },
-                            modifier = Modifier.weight(1f).onFocusChanged { editing = it.isFocused },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.onSurface),
-                            cursorBrush = SolidColor(palette.primary), singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { navigate() }),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (address.isEmpty()) Text(
-                                        stringResource(R.string.project_web_address), color = palette.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    )
-                                    inner()
-                                }
-                            },
-                        )
-                        IconButton(onClick = ::navigate, enabled = address.isNotBlank(), modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.project_web_go), Modifier.size(20.dp))
-                        }
-                    }
-                }
-                if (invalid) Text(stringResource(R.string.project_web_bad_address), Modifier.padding(top = 4.dp, start = 3.dp),
-                    color = palette.error, style = MaterialTheme.typography.labelSmall)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { dispatch(ProjectWebSurfaceProtocol.BACK_ACTION) }, enabled = connected && back,
-                        modifier = Modifier.size(40.dp)) {
+                        modifier = Modifier.size(36.dp)) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.project_web_back), Modifier.size(18.dp))
                     }
                     IconButton(onClick = { dispatch(ProjectWebSurfaceProtocol.FORWARD_ACTION) }, enabled = connected && forward,
-                        modifier = Modifier.size(40.dp)) {
+                        modifier = Modifier.size(36.dp)) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.project_web_forward), Modifier.size(18.dp))
                     }
                     IconButton(onClick = { dispatch(ProjectWebSurfaceProtocol.RELOAD_ACTION) }, enabled = connected,
-                        modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Refresh, stringResource(R.string.project_web_reload), Modifier.size(19.dp))
+                        modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Refresh, stringResource(R.string.project_web_reload), Modifier.size(18.dp))
                     }
-                    Box(Modifier.weight(1f))
-                    TextButton(
-                        onClick = {
-                            if (scripts) dispatch(ProjectWebSurfaceProtocol.DISABLE_SCRIPT_ACTION) else dispatch(ProjectWebSurfaceProtocol.ENABLE_SCRIPT_ACTION, url)
-                        },
-                        enabled = connected,
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.surfaceVariant.copy(alpha = .36f),
+                        border = BorderStroke(1.dp, if (invalid) palette.error else palette.outlineVariant),
                     ) {
-                        Text(stringResource(if (scripts) R.string.project_web_native_js_on else R.string.project_web_native_js_off),
-                            style = MaterialTheme.typography.labelMedium)
-                    }
-                    IconButton(onClick = { dispatch(ProjectWebSurfaceProtocol.PICK_ACTION) }, enabled = connected,
-                        modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.AdsClick, stringResource(R.string.project_web_annotations_select), Modifier.size(20.dp))
+                        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BasicTextField(
+                                value = address, onValueChange = { address = it.take(2048); invalid = false },
+                                modifier = Modifier.weight(1f).onFocusChanged { editing = it.isFocused },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.onSurface),
+                                cursorBrush = SolidColor(palette.primary), singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { navigate() }),
+                                decorationBox = { inner ->
+                                    Box {
+                                        if (address.isEmpty()) Text(
+                                            stringResource(R.string.project_web_address), color = palette.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                        inner()
+                                    }
+                                },
+                            )
+                            IconButton(onClick = ::navigate, enabled = address.isNotBlank(), modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.project_web_go), Modifier.size(19.dp))
+                            }
+                        }
                     }
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Rounded.MoreVert, stringResource(R.string.project_web_more), Modifier.size(20.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (scripts) R.string.project_web_scripts_disable else R.string.project_web_scripts_enable)) },
+                                enabled = connected,
+                                onClick = {
+                                    menu = false
+                                    if (scripts) dispatch(ProjectWebSurfaceProtocol.DISABLE_SCRIPT_ACTION)
+                                    else dispatch(ProjectWebSurfaceProtocol.ENABLE_SCRIPT_ACTION, url)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.project_web_annotations_select)) }, enabled = connected,
+                                onClick = { menu = false; dispatch(ProjectWebSurfaceProtocol.PICK_ACTION) },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.project_web_annotations_static_open)) }, enabled = connected,
                                 onClick = { menu = false; dispatch(ProjectWebSurfaceProtocol.STATIC_ACTION) },
@@ -223,6 +221,8 @@ internal fun WorkspaceEmbeddedBrowser(
                         }
                     }
                 }
+                if (invalid) Text(stringResource(R.string.project_web_bad_address), Modifier.padding(top = 4.dp, start = 3.dp),
+                    color = palette.error, style = MaterialTheme.typography.labelSmall)
             }
         }
         HorizontalDivider(color = palette.outlineVariant)

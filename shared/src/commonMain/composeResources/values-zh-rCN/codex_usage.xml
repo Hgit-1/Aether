@@ -1,0 +1,12 @@
+<resources>
+    <string name="codex_remaining">Codex · 剩余额度</string>
+    <string name="codex_short">5 小时</string>
+    <string name="codex_week">每周</string>
+    <string name="codex_age">%1$d 分钟前更新</string>
+    <string name="codex_reset">%1$d 小时 %2$d 分钟后重置</string>
+    <string name="codex_reset_days">%1$d 天 %2$d 小时后重置</string>
+    <string name="codex_window_minutes">%1$d 分钟</string>
+    <string name="codex_unavailable">暂时无法读取额度，可前往官方用量页查看。</string>
+    <string name="codex_stale">刷新失败，显示上次获取的数据。</string>
+    <string name="codex_dashboard">查看官方用量</string>
+</resources>

@@ -9,4 +9,7 @@
     <string name="workspace_termux_missing_python">The Termux terminal needs Python. Open Termux and run pkg install python, then retry here.</string>
     <string name="workspace_termux_setup">Termux did not start the terminal. Check Android command permission and allow-external-apps in Termux.</string>
     <string name="workspace_termux_timeout">Termux did not connect to the inline terminal. Check Termux setup and retry.</string>
+    <string name="workspace_terminal_hide_keys">Hide shortcut keys</string>
+    <string name="workspace_terminal_show_keys">Show shortcut keys</string>
+    <string name="workspace_terminal_runtime_mismatch">Termux shell is separate from these Alpine workspace files. Paths are not shared.</string>
 </resources>

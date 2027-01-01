@@ -1,0 +1,12 @@
+<resources>
+    <string name="codex_remaining">Codex · سهمیه باقی‌مانده</string>
+    <string name="codex_short">۵ ساعت</string>
+    <string name="codex_week">هفتگی</string>
+    <string name="codex_age">%1$d دقیقه پیش به‌روزرسانی شد</string>
+    <string name="codex_reset">بازنشانی تا %1$d ساعت و %2$d دقیقه</string>
+    <string name="codex_reset_days">بازنشانی تا %1$d روز و %2$d ساعت</string>
+    <string name="codex_window_minutes">%1$d دقیقه</string>
+    <string name="codex_unavailable">خواندن سهمیه ممکن نیست. حساب خود را در صفحه رسمی مصرف بررسی کنید.</string>
+    <string name="codex_stale">به‌روزرسانی ناموفق بود. مقادیر قبلی نمایش داده می‌شود.</string>
+    <string name="codex_dashboard">مشاهده مصرف رسمی</string>
+</resources>
