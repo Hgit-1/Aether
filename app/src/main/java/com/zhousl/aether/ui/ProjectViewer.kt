@@ -877,7 +877,7 @@ private fun WorkspaceStartPage(
                     if (docMatches.size > 6) Text(stringResource(R.string.workspace_search_attachment_limit),
                         style = MaterialTheme.typography.labelSmall)
                     docMatches.take(6).forEach { document -> ViewerFileRow(document.name, false, document.open) }
-                    results?.files.orEmpty().forEach { path -> ViewerFileRow(path, false) { openPage(ViewerTab.File, path) } }
+                    results?.files.orEmpty().forEach { path -> ViewerFileRow(path, false, open = { openPage(ViewerTab.File, path) }) }
                 }
                 Text(
                     stringResource(R.string.project_browser_quick_access),
@@ -903,7 +903,7 @@ private fun WorkspaceStartPage(
                         style = MaterialTheme.typography.labelMedium,
                     )
                     recentFiles.take(5).forEach { path ->
-                        ViewerFileRow(path, false) { openPage(ViewerTab.File, path) }
+                        ViewerFileRow(path, false, open = { openPage(ViewerTab.File, path) })
                     }
                 }
                 if (!urlMode && term.isEmpty() && documents.isNotEmpty()) {
