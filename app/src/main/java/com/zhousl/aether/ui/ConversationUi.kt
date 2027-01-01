@@ -603,8 +603,10 @@ fun ConversationScreen(
                             is ConversationListItem.Message -> {
                                 val message = item.message
                                 InteractiveAnswerScope(
-                                    message = if (!message.fromUser) message.responseGroupId?.takeIf { it.isNotBlank() } ?: message.id else message.id,
-                                    streaming = message.isStreaming,
+                                    message = if (message.author == MessageAuthor.Agent) {
+                                        message.responseGroupId?.takeIf { it.isNotBlank() } ?: message.id
+                                    } else message.id,
+                                    streaming = false,
                                 ) {
                                 ConversationMessageBubble(
                                     message = message,
@@ -626,7 +628,7 @@ fun ConversationScreen(
 
                             is ConversationListItem.AssistantGroup -> {
                                 val lastMessage = item.messages.last()
-                                InteractiveAnswerScope(message = item.key, streaming = item.messages.any { it.isStreaming }) {
+                                InteractiveAnswerScope(message = item.key, streaming = false) {
                                 ConversationAssistantGroupBubble(
                                     rawMessages = item.messages,
                                     actionsEnabled = !isSending,
