@@ -223,6 +223,29 @@ class InteractiveAnswerTest {
         assertTrue(InteractiveAnswerInstructions.contains("colors", ignoreCase = true))
     }
 
+    @Test fun functionExpressionsCanBeParsedAndEditedInPlace() {
+        val payload = """{"id":"fn","title":"函数图像","plot":{"type":"line","x":[-1,1],"series":[{"name":"f(x)","expr":"sin(x)","color":"blue"}]}}"""
+        val spec = assertNotNull(parseAnswerSpec(payload))
+        val state = AnswerState(spec)
+        assertEquals(kotlin.math.sin(1.0), spec.plot!!.series[0].expr!!.eval(DoubleArray(0), 1.0), 1e-9)
+        assertTrue(AnswerExpression("y = sin(x) + e^x", emptyList(), allowX = true).let { expr ->
+            kotlin.math.abs(expr.eval(DoubleArray(0), 1.0) - (kotlin.math.sin(1.0) + kotlin.math.E)) < 1e-9
+        })
+        assertEquals(1.0, AnswerExpression("max(1,2)-min(1,2)", emptyList()).eval(DoubleArray(0)), 1e-9)
+        assertEquals(2.0, AnswerExpression("log10(100)", emptyList()).eval(DoubleArray(0)), 1e-9)
+        assertEquals(1.0, AnswerExpression("floor(1.9)", emptyList()).eval(DoubleArray(0)), 1e-9)
+        assertTrue(state.updatePlotExpression(0, "y=x^2"))
+        assertEquals(4.0, state.spec.plot!!.series[0].expr!!.eval(state.inputs, 2.0), 1e-9)
+        assertEquals("y=x^2", state.spec.plot!!.series[0].exprSource)
+        assertFalse(state.updatePlotExpression(0, "invalid("))
+        assertEquals(4.0, state.spec.plot!!.series[0].expr!!.eval(state.inputs, 2.0), 1e-9)
+        assertTrue(state.addPlotExpression("cos(x)"))
+        assertEquals(2, state.spec.plot!!.series.size)
+        assertTrue(state.updatePlotDomain(-2.0, 2.0))
+        assertEquals(listOf(-2.0, 2.0), state.spec.plot!!.domain)
+        assertFalse(state.updatePlotDomain(1.0, -1.0))
+    }
+
     @Test fun controlNamedTWorksWithoutBeingMistakenForAnimationTime() {
         val payload = """{"id":"pyramid-bce","title":"四棱锥","controls":[{"id":"t","label":"t = BQ/BC","min":0,"max":1,"step":0.01,"value":0.5}],"metrics":[{"label":"sin","expr":"1/(sqrt(5)*sqrt(2+t^2))"},{"label":"t","expr":"t"}],"plot":{"type":"line","x":[0,1],"animate":false,"series":[{"name":"sin","expr":"1/(sqrt(5)*sqrt(2+x^2))","color":"#2f6fed"},{"name":"target","expr":"2*sqrt(5)/15","color":"red"},{"name":"point","values":[0.298142],"xs":[0.5],"color":"green"}]}}"""
         val spec = assertNotNull(parseAnswerSpec(payload))

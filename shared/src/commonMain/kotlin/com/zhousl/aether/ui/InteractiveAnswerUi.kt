@@ -105,6 +105,59 @@ internal class AnswerState(initial: AnswerSpec) {
             timerRunning = false; timerElapsedMs = 0L
         }
     }
+    fun updatePlotExpression(seriesIndex: Int, source: String): Boolean {
+        val plot = spec.plot ?: return false
+        val series = plot.series.getOrNull(seriesIndex) ?: return false
+        if (series.expr == null) return false
+        return try {
+            val parsed = AnswerExpression(source, spec.controls.map { it.id }, allowX = true, allowT = plot.animate)
+            val updated = plot.series.toMutableList().apply {
+                set(seriesIndex, series.copy(expr = parsed, exprSource = source.trim()))
+            }
+            spec = spec.copy(
+                plot = plot.copy(
+                    series = updated,
+                    usesTime = updated.any { it.expr?.usesTime == true || it.xExpr?.usesTime == true },
+                ),
+            )
+            selected = -1
+            playing = false
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+    fun addPlotExpression(source: String = "sin(x)"): Boolean {
+        val plot = spec.plot ?: return false
+        if (plot.series.size >= 4) return false
+        return try {
+            val parsed = AnswerExpression(source, spec.controls.map { it.id }, allowX = true, allowT = plot.animate)
+            val usedNames = plot.series.mapTo(mutableSetOf()) { it.name }
+            var index = 1
+            while ("f$index(x)" in usedNames) index++
+            val added = AnswerSeries(
+                name = "f$index(x)", expr = parsed, xExpr = null,
+                values = emptyList(), xs = emptyList(), exprSource = source.trim(),
+            )
+            val updated = plot.series + added
+            spec = spec.copy(
+                plot = plot.copy(
+                    series = updated,
+                    usesTime = updated.any { it.expr?.usesTime == true || it.xExpr?.usesTime == true },
+                ),
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+    fun updatePlotDomain(min: Double, max: Double): Boolean {
+        val plot = spec.plot ?: return false
+        if (!min.isFinite() || !max.isFinite() || max <= min) return false
+        spec = spec.copy(plot = plot.copy(domain = listOf(min, max)))
+        selected = -1
+        return true
+    }
     fun toggleStep(index: Int) {
         if (index !in spec.steps.indices) return
         stepsDone = if (index in stepsDone) stepsDone - index else stepsDone + index

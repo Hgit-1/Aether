@@ -16,4 +16,9 @@
     <string name="visual_explanation">Explanation</string>
     <string name="visual_hide_answer">Hide answer</string>
     <string name="visual_restart_cards">Restart cards</string>
+    <string name="visual_edit_functions">Edit functions</string>
+    <string name="visual_add_function">Add function</string>
+    <string name="visual_function_invalid">Invalid function expression</string>
+    <string name="visual_domain_invalid">x range must have min &lt; max</string>
+    <string name="visual_x_range">x range</string>
 </resources>

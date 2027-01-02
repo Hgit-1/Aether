@@ -158,15 +158,20 @@ internal fun buildMarkdownTextHtml(
                     padding: 0.08em 0.34em;
                 }
                 .aether-text .katex {
+                    font-size: 1.05em;
+                    line-height: 1.4;
                     white-space: normal;
                 }
                 .aether-text .katex-display {
-                    margin: 0.45em 0;
+                    margin: 0.55em 0;
                     overflow-x: auto;
                     overflow-y: hidden;
-                    padding-bottom: 2px;
+                    /* KaTeX fractions and radicals extend below the baseline; reserve room before
+                       the scroll container clips them. */
+                    padding: 0.35em 0 0.55em;
                 }
                 .aether-text .katex-display > .katex {
+                    line-height: 1.4;
                     white-space: nowrap;
                 }
             </style>
@@ -215,6 +220,13 @@ internal fun buildMarkdownTextHtml(
                         setTimeout(reportAetherHeight, 0);
                         setTimeout(reportAetherHeight, 120);
                         setTimeout(reportAetherHeight, 360);
+                        setTimeout(reportAetherHeight, 900);
+                        if (document.fonts && document.fonts.ready) {
+                            document.fonts.ready.then(function() { reportAetherHeight(); });
+                        }
+                        if (document.fonts && document.fonts.addEventListener) {
+                            document.fonts.addEventListener('loadingdone', reportAetherHeight);
+                        }
                     }
                 }
 

@@ -16,4 +16,9 @@
     <string name="visual_explanation">解析</string>
     <string name="visual_hide_answer">隐藏答案</string>
     <string name="visual_restart_cards">重新开始</string>
+    <string name="visual_edit_functions">编辑函数</string>
+    <string name="visual_add_function">添加函数</string>
+    <string name="visual_function_invalid">函数解析式无效</string>
+    <string name="visual_domain_invalid">x 范围必须满足最小值小于最大值</string>
+    <string name="visual_x_range">x 范围</string>
 </resources>

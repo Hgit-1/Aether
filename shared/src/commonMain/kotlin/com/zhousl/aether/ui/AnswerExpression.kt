@@ -5,8 +5,20 @@ import kotlin.math.*
 private typealias Formula = (DoubleArray, Double, Double) -> Double
 
 /** Compile a short, pure arithmetic expression once. No eval, names outside the declared inputs, or host calls. */
+internal fun normalizeAnswerExpressionSource(raw: String): String {
+    var source = raw.trim()
+    val equalsIndex = source.indexOf('=')
+    if (equalsIndex > 0) {
+        val left = source.substring(0, equalsIndex).trim().lowercase().replace(" ", "")
+        if (left == "y" || Regex("[a-z]\\(x\\)").matches(left)) {
+            source = source.substring(equalsIndex + 1).trim()
+        }
+    }
+    return source
+}
+
 internal class AnswerExpression(source: String, names: List<String>, allowX: Boolean = false, allowT: Boolean = false) {
-    private val parser = Parser(source, names, allowX, allowT)
+    private val parser = Parser(normalizeAnswerExpressionSource(source), names, allowX, allowT)
     private val calculate = parser.compile()
     val usesTime get() = parser.usedTime
     fun eval(inputs: DoubleArray, x: Double = 0.0, t: Double = 0.0): Double = calculate(inputs, x, t)
@@ -82,19 +94,44 @@ internal class AnswerExpression(source: String, names: List<String>, allowX: Boo
             require(start < pos)
             val token = source.substring(start, pos)
             if (take('(')) {
+                val first = expression(0, depth + 1)
+                if (token == "min" || token == "max" || token == "pow") {
+                    require(take(','))
+                    val second = expression(0, depth + 1)
+                    require(take(')'))
+                    return { args, x, t ->
+                        val a = first(args, x, t)
+                        val b = second(args, x, t)
+                        when (token) {
+                            "min" -> min(a, b)
+                            "max" -> max(a, b)
+                            else -> a.pow(b)
+                        }
+                    }
+                }
+                require(take(')'))
                 val fn: (Double) -> Double = when (token) {
                     "sin" -> ::sin
                     "cos" -> ::cos
                     "tan" -> ::tan
+                    "asin" -> ::asin
+                    "acos" -> ::acos
+                    "atan" -> ::atan
+                    "sinh" -> ::sinh
+                    "cosh" -> ::cosh
+                    "tanh" -> ::tanh
                     "abs" -> ::abs
                     "sqrt" -> ::sqrt
                     "exp" -> ::exp
-                    "log" -> ::ln
+                    "ln", "log" -> ::ln
+                    "log10" -> { value -> log10(value) }
+                    "floor" -> { value -> floor(value) }
+                    "ceil" -> { value -> ceil(value) }
+                    "round" -> { value -> round(value) }
+                    "sign" -> { value -> sign(value) }
                     else -> error("Unsupported function")
                 }
-                val input = expression(0, depth + 1)
-                require(take(')'))
-                return { args, x, t -> fn(input(args, x, t)) }
+                return { args, x, t -> fn(first(args, x, t)) }
             }
             if (token == "pi") return { _, _, _ -> PI }
             if (token == "x" && allowX) return { _, x, _ -> x }
@@ -106,6 +143,7 @@ internal class AnswerExpression(source: String, names: List<String>, allowX: Boo
                     return { _, _, t -> t }
                 }
             }
+            if (token == "e" && index < 0) return { _, _, _ -> E }
             require(index >= 0)
             return { inputs, _, _ -> inputs[index] }
         }

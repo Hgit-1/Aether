@@ -106,6 +106,7 @@ internal data class AnswerSeries(
     val values: List<Double>, val xs: List<Double>,
     val color: Long? = null, val pointColors: List<Long?> = emptyList(),
     val segmentColors: List<Long?> = emptyList(),
+    val exprSource: String? = null,
 )
 internal data class AnswerPoint(val x: Double, val y: Double)
 internal data class AnswerPlot(
@@ -299,7 +300,8 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
                 if (element is JsonNull) Double.NaN else element.number()
             }
             val xs = line.list("xs", 120).map { it.number() }
-            val expr = line["expr"]?.let { AnswerExpression(line.text("expr", max = 240), names, true, animate) }
+            val exprSource = line["expr"]?.let { line.text("expr", max = 240) }
+            val expr = exprSource?.let { AnswerExpression(it, names, true, animate) }
             val xExpr = line["xExpr"]?.let { AnswerExpression(line.text("xExpr", max = 240), names, true, animate) }
             require((expr != null) == values.isEmpty())
             require(xExpr == null || expr != null)
@@ -332,7 +334,7 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
             }
             AnswerSeries(
                 line.text("name", (i + 1).toString()), expr, xExpr, values, xs, color,
-                pointColors, segmentColors,
+                pointColors, segmentColors, exprSource,
             )
         }
         require(lines.isNotEmpty())

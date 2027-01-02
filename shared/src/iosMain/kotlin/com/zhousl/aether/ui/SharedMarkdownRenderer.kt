@@ -1084,8 +1084,9 @@ internal fun buildSharedMarkdownTextHtml(
             .aether-text a{color:${sharedMarkdownCssColor(linkColor)};text-decoration:none;}
             .aether-text strong{font-weight:600;}.aether-text em{font-style:italic;}
             .aether-text code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:.92em;background:${sharedMarkdownCssColor(codeColor)};border-radius:8px;padding:.08em .34em;}
-            .aether-text .katex{font-size:1.05em;white-space:normal;}.aether-text .katex-display{margin:.45em 0;overflow-x:auto;overflow-y:hidden;padding-bottom:2px;}
-            .aether-text .katex-display>.katex{white-space:nowrap;}
+            .aether-text .katex{font-size:1.05em;line-height:1.4;white-space:normal;}
+            .aether-text .katex-display{margin:.55em 0;overflow-x:auto;overflow-y:hidden;padding:.35em 0 .55em;}
+            .aether-text .katex-display>.katex{line-height:1.4;white-space:nowrap;}
           </style>
           <script defer src="$SharedKatexScriptUrl"></script>
           <script defer src="$SharedKatexAutoRenderScriptUrl"></script>
@@ -1097,7 +1098,7 @@ internal fun buildSharedMarkdownTextHtml(
             function postAether(message){if(window.Aether&&window.Aether.postMessage){window.Aether.postMessage(message);}}
             function reportAetherHeight(){${buildSafeMarkdownContentHeightJs(".aether-text", SharedMarkdownTextMinHeightDp)}postAether('height:'+height);}
             function bindAetherLinks(){document.querySelectorAll('a[href]').forEach(function(a){a.onclick=function(e){e.preventDefault();var href=a.getAttribute('href');if(href){postAether('link:'+href);}return false;};});}
-            function renderAetherMath(){bindAetherLinks();try{if(window.renderMathInElement){window.renderMathInElement(document.body,{delimiters:$MarkdownMathDelimitersJson,throwOnError:false,strict:'ignore',ignoredTags:['script','noscript','style','textarea','pre','code','option']});}}catch(e){}finally{bindAetherLinks();setTimeout(reportAetherHeight,0);setTimeout(reportAetherHeight,120);setTimeout(reportAetherHeight,360);}}
+            function renderAetherMath(){bindAetherLinks();try{if(window.renderMathInElement){window.renderMathInElement(document.body,{delimiters:$MarkdownMathDelimitersJson,throwOnError:false,strict:'ignore',ignoredTags:['script','noscript','style','textarea','pre','code','option']});}}catch(e){}finally{bindAetherLinks();setTimeout(reportAetherHeight,0);setTimeout(reportAetherHeight,120);setTimeout(reportAetherHeight,360);setTimeout(reportAetherHeight,900);if(document.fonts&&document.fonts.ready){document.fonts.ready.then(function(){reportAetherHeight();});}if(document.fonts&&document.fonts.addEventListener){document.fonts.addEventListener('loadingdone',reportAetherHeight);}}}
             window.addEventListener('resize',function(){var w=window.innerWidth||0;if(w!==lastReportedWidth){lastReportedWidth=w;reportAetherHeight();}});window.addEventListener('load',function(){setTimeout(renderAetherMath,0);setTimeout(reportAetherHeight,120);});
           </script>
         </body>

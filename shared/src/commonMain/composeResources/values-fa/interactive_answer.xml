@@ -16,4 +16,9 @@
     <string name="visual_explanation">توضیح</string>
     <string name="visual_hide_answer">پنهان کردن پاسخ</string>
     <string name="visual_restart_cards">شروع دوباره</string>
+    <string name="visual_edit_functions">ویرایش توابع</string>
+    <string name="visual_add_function">افزودن تابع</string>
+    <string name="visual_function_invalid">عبارت تابع نامعتبر است</string>
+    <string name="visual_domain_invalid">کمینه x باید کمتر از بیشینه باشد</string>
+    <string name="visual_x_range">بازه x</string>
 </resources>

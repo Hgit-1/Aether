@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zhousl.aether.platform.LocalReduceMotion
 import com.zhousl.aether.platform.SharedApplicationLifecycle
@@ -80,6 +81,7 @@ internal class AnswerGeometry(val lines: List<List<AnswerPoint>>, val type: Stri
 @Composable
 internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolean, active: Boolean) {
     val palette = rememberVisualizationPalette()
+    var expressionEditorOpen by remember { mutableStateOf(false) }
     val inputs = state.inputs
     // Data-series reveal animates entirely in the draw phase; reading frame here would recompose
     // the whole plot card on every frame.
@@ -321,7 +323,137 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
             )
         }
         if (plot.animate && !pie && active) AnswerPlayback(state, palette)
+        if (plot.series.any { it.expr != null }) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { expressionEditorOpen = true }) {
+                    Icon(LucideIcons.SquarePen, null, Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(Res.string.visual_edit_functions), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
     }
+    if (expressionEditorOpen) {
+        PlotExpressionDialog(plot = plot, state = state, onDismiss = { expressionEditorOpen = false })
+    }
+}
+
+private data class PlotExpressionDraft(
+    val originalIndex: Int?,
+    val name: String,
+    val source: String,
+)
+
+@Composable
+private fun PlotExpressionDialog(
+    plot: AnswerPlot,
+    state: AnswerState,
+    onDismiss: () -> Unit,
+) {
+    val drafts = remember(plot.series) {
+        mutableStateListOf<PlotExpressionDraft>().apply {
+            plot.series.forEachIndexed { index, series ->
+                if (series.expr != null) add(PlotExpressionDraft(index, series.name, series.exprSource.orEmpty()))
+            }
+        }
+    }
+    var domainMin by remember(plot.domain) { mutableStateOf(answerNumber(plot.domain[0])) }
+    var domainMax by remember(plot.domain) { mutableStateOf(answerNumber(plot.domain[1])) }
+    var invalidDomain by remember { mutableStateOf(false) }
+    var invalidFunction by remember { mutableStateOf(false) }
+    val controlNames = state.spec.controls.map { it.id }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.visual_edit_functions)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                drafts.forEachIndexed { draftIndex, draft ->
+                    OutlinedTextField(
+                        value = draft.source,
+                        onValueChange = { value ->
+                            drafts[draftIndex] = draft.copy(source = value)
+                            invalidFunction = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(draft.name.ifBlank { "f(x)" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (plot.series.size + drafts.count { it.originalIndex == null } < 4) {
+                    TextButton(onClick = {
+                        drafts += PlotExpressionDraft(null, "f(x)", "sin(x)")
+                        invalidFunction = false
+                    }) {
+                        Text(stringResource(Res.string.visual_add_function))
+                    }
+                }
+                Text(stringResource(Res.string.visual_x_range), style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = domainMin,
+                        onValueChange = { domainMin = it; invalidDomain = false },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("x min") },
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                    )
+                    OutlinedTextField(
+                        value = domainMax,
+                        onValueChange = { domainMax = it; invalidDomain = false },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("x max") },
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (invalidDomain) {
+                    Text(stringResource(Res.string.visual_domain_invalid), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                if (invalidFunction) {
+                    Text(stringResource(Res.string.visual_function_invalid), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val min = domainMin.trim().toDoubleOrNull()
+                val max = domainMax.trim().toDoubleOrNull()
+                if (min == null || max == null || !min.isFinite() || !max.isFinite() || max <= min) {
+                    invalidDomain = true
+                    return@TextButton
+                }
+                val validSources = try {
+                    drafts.forEach { draft ->
+                        require(draft.source.isNotBlank())
+                        AnswerExpression(draft.source, controlNames, allowX = true, allowT = plot.animate)
+                    }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!validSources) {
+                    invalidFunction = true
+                    return@TextButton
+                }
+                state.updatePlotDomain(min, max)
+                drafts.forEach { draft ->
+                    val original = draft.originalIndex
+                    if (original != null) state.updatePlotExpression(original, draft.source)
+                    else state.addPlotExpression(draft.source)
+                }
+                onDismiss()
+            }) { Text(stringResource(Res.string.common_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.common_cancel)) }
+        },
+    )
 }
 
 @Composable

@@ -16,4 +16,9 @@
     <string name="visual_explanation">Объяснение</string>
     <string name="visual_hide_answer">Скрыть ответ</string>
     <string name="visual_restart_cards">Начать заново</string>
+    <string name="visual_edit_functions">Изменить функции</string>
+    <string name="visual_add_function">Добавить функцию</string>
+    <string name="visual_function_invalid">Недопустимая формула функции</string>
+    <string name="visual_domain_invalid">Минимум x должен быть меньше максимума</string>
+    <string name="visual_x_range">Диапазон x</string>
 </resources>
