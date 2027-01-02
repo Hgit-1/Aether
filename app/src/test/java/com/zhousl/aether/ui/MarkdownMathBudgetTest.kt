@@ -11,7 +11,7 @@ class MarkdownMathBudgetTest {
 
     @Test fun longWorkedMathSolutionsStillUseRichRendering() {
         assertTrue(shouldRenderMarkdownMathInWebView("\\(x^2\\)\n".repeat(40)))
-        assertTrue(shouldRenderMarkdownMathInWebView("\[\frac{a}{b}\]\n".repeat(120)))
+        assertTrue(shouldRenderMarkdownMathInWebView("\\[\\frac{a}{b}\\]\n".repeat(120)))
     }
 
     @Test fun onlyExtremeMessagesFallBackBeforeAllocatingWebViews() {
