@@ -109,6 +109,12 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
     fun pointColor(seriesIndex: Int, pointIndex: Int): Color =
         plot.series.getOrNull(seriesIndex)?.pointColors?.getOrNull(pointIndex)?.let { Color(it) }
             ?: baseColor(seriesIndex)
+    fun segmentColor(seriesIndex: Int, segmentIndex: Int): Color {
+        val series = plot.series.getOrNull(seriesIndex) ?: return baseColor(seriesIndex)
+        series.segmentColors.getOrNull(segmentIndex)?.let { return Color(it) }
+        series.pointColors.getOrNull(segmentIndex)?.let { return Color(it) }
+        return baseColor(seriesIndex)
+    }
     fun pointName(index: Int) = plot.labels.getOrNull(index) ?: (index + 1).toString()
 
     val description = buildString {
@@ -235,25 +241,27 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
                                 drawCircle(pointColor(seriesIndex, i), 3.4.dp.toPx(), center)
                             }
                         } else {
-                            val path = Path()
-                            var connected = false
+                            // Draw every segment independently so up/down or arbitrary stock moves can
+                            // use their own color without splitting the series into multiple lines.
+                            val strokeWidth = 2.2.dp.toPx()
+                            var previous: Offset? = null
                             for (i in 0..seriesLast) {
                                 val point = series[i]
-                                if (!point.drawable()) { connected = false; continue }
+                                if (!point.drawable()) { previous = null; continue }
                                 val offset = Offset(inset + geometry.x(point) * width, inset + geometry.y(point.y) * height)
-                                if (connected) path.lineTo(offset.x, offset.y) else path.moveTo(offset.x, offset.y)
-                                connected = true
+                                previous?.let { start ->
+                                    drawLine(
+                                        color = segmentColor(seriesIndex, i - 1),
+                                        start = start,
+                                        end = offset,
+                                        strokeWidth = strokeWidth,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                                previous = offset
                             }
-                            drawPath(
-                                path = path,
-                                color = base,
-                                style = Stroke(
-                                    width = 2.2.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round,
-                                ),
-                            )
-                            if (hasPointColors || series.size <= 24 || plot.animate) {
+                            val hasSegmentColors = plot.series.getOrNull(seriesIndex)?.segmentColors?.isNotEmpty() == true
+                            if (hasPointColors || hasSegmentColors || series.size <= 24 || plot.animate) {
                                 val radius = if (hasPointColors) 2.8.dp.toPx() else 1.7.dp.toPx()
                                 for (i in 0..seriesLast) {
                                     val point = series[i]

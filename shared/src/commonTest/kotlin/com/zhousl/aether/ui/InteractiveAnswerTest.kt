@@ -223,6 +223,17 @@ class InteractiveAnswerTest {
         assertTrue(InteractiveAnswerInstructions.contains("colors", ignoreCase = true))
     }
 
+    @Test fun lineSeriesSupportArbitrarySegmentColors() {
+        val payload = """{"id":"stock","title":"红绿线段","plot":{"type":"line","x":[0,3],"series":[{"name":"price","values":[1,3,2,4],"segmentColors":["green","red","green"]},{"name":"fallback","values":[1,2,3,4],"colors":["red","green","#0000ff"]}]}}"""
+        val spec = assertNotNull(parseAnswerSpec(payload))
+        val plot = assertNotNull(spec.plot)
+        assertEquals(listOf(0xFF16A34AL, 0xFFD64545L, 0xFF16A34AL), plot.series[0].segmentColors)
+        assertEquals(listOf<Long?>(0xFFD64545L, 0xFF16A34AL, 0xFF0000FFL), plot.series[1].segmentColors)
+        assertTrue(plot.series[1].pointColors.isEmpty())
+        assertNull(parseAnswerSpec(payload.replace("\"green\",\"red\",\"green\"", "\"green\"")))
+        assertTrue(InteractiveAnswerInstructions.contains("segmentColors"))
+    }
+
     @Test fun variableLengthOverlaySeriesRenderWithoutLosingData() {
         val payload = """{"id":"nvda-longterm","title":"NVDA 十年走势","controls":[{"id":"invest","label":"投入","type":"slider","min":1000,"max":100000,"step":1000,"value":10000,"unit":"$"}],"metrics":[{"label":"年化","expr":"((134.85/2.67)^(1/10)-1)*100","unit":"%"},{"label":"期末价值","expr":"invest*134.85/2.67","unit":"USD"}],"plot":{"type":"line","x":[2017,2027],"xLabel":"年份","animate":true,"series":[{"name":"NVDA 月末收盘","xs":[2017.0,2017.083,2017.167,2017.25],"values":[2.73,2.54,2.72,2.61]},{"name":"12月均线","xs":[2017.0,2017.083,2017.167,2017.25],"values":[1.59,1.73,1.89,2.03]},{"name":"24月均线","xs":[2017.917,2018.0,2018.083],"values":[2.61,2.84,3.06]},{"name":"60月均线","xs":[2020.917,2021.0],"values":[5.1,5.3]}]},"facts":[{"label":"历史最高","value":"$243.37"}],"table":{"columns":["年份","年末收盘","年度涨跌"],"rows":[["2017",4.84,"+81.3%"]]},"timeline":[{"time":"2017–2021","title":"$2.67 → $29.41","detail":"上涨"}],"tabs":[{"label":"怎么读","text":"彩线为月末收盘价。"}],"sections":[{"title":"风险提示","text":"不构成投资建议。"}]}"""
         val spec = assertNotNull(parseAnswerSpec(payload))

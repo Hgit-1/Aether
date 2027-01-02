@@ -13,7 +13,7 @@ Example:
 Fields (only id and title are required; include at least one content section; localize labels):
 - controls, max 6: type "slider" (default) or "number" (exact entry) with min/max/step/value/unit; or type "choice" with options:[strings] and integer value. Ids match [A-Za-z][A-Za-z0-9_]*.
 - metrics, max 6: {label, expr, unit}.
-- plot: {type: line|scatter|bar|pie, x:[min,max], xLabel, animate, time:[from,to], labels, series}. Series: {name, expr} (formula in x) or {name, values:[...], xs:[...]}; max 4 series, 120 points; pie takes one series of non-negative values. Series may set `color` (red, green, blue, orange, purple, gray, black or hex #RRGGBB/#RGB) and data series may set `colors` per point for the same length as values (e.g. color red/green each line or each point). With animate:true, formulas may use t (default time [0,1]) for continuous motion; xExpr gives horizontal position.
+- plot: {type: line|scatter|bar|pie, x:[min,max], xLabel, animate, time:[from,to], labels, series}. Series: {name, expr} (formula in x) or {name, values:[...], xs:[...]}; max 4 series, 120 points; pie takes one series of non-negative values. Series may set `color` (red, green, blue, orange, purple, gray, black or hex #RRGGBB/#RGB). Data series may set `colors`/`pointColors` per point (length = values.length) and line series may set `segmentColors` for arbitrary per-segment line colors (length = values.length - 1, same color names/hex, e.g. green for rising and red for falling stock segments). For line series a length-(values.length - 1) `colors` array is also accepted as segment colors; if segmentColors is omitted, segment i uses point color i. With animate:true, formulas may use t (default time [0,1]) for continuous motion; xExpr gives horizontal position.
 - table: {columns:[...], rows:[[...]]}, max 8 columns and 40 rows; strings, numbers, or booleans; tapping a header sorts.
 - tabs:[{label, text}] max 6; sections:[{title, text}] collapsible, max 8; carousel:[{title, body}] max 8.
 - steps:[{title, detail}] checkable, max 12; timeline:[{time, title, detail}] max 12; facts:[{label, value}] max 12.
@@ -105,6 +105,7 @@ internal data class AnswerSeries(
     val name: String, val expr: AnswerExpression?, val xExpr: AnswerExpression?,
     val values: List<Double>, val xs: List<Double>,
     val color: Long? = null, val pointColors: List<Long?> = emptyList(),
+    val segmentColors: List<Long?> = emptyList(),
 )
 internal data class AnswerPoint(val x: Double, val y: Double)
 internal data class AnswerPlot(
@@ -308,14 +309,31 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
             val color = (line["color"] ?: line["lineColor"] ?: line["stroke"])?.takeIf { it !is JsonNull }?.let { raw ->
                 parseAnswerColor(raw.jsonPrimitive.contentOrNull ?: raw.toString())
             }
-            val colorArray = line["colors"] ?: line["pointColors"] ?: line["point_colors"]
-            val pointColors = colorArray?.takeIf { it !is JsonNull }?.jsonArray?.let { entries ->
-                require(values.isNotEmpty() && entries.size == values.size) { "Point colors must match values" }
+            fun parseColorEntries(entries: List<kotlinx.serialization.json.JsonElement>): List<Long?> =
                 entries.map { entry ->
                     if (entry is JsonNull) null else parseAnswerColor(entry.jsonPrimitive.contentOrNull ?: entry.toString())
                 }
-            }.orEmpty()
-            AnswerSeries(line.text("name", (i + 1).toString()), expr, xExpr, values, xs, color, pointColors)
+            val colorArray = line["colors"] ?: line["pointColors"] ?: line["point_colors"]
+            var pointColors: List<Long?> = emptyList()
+            var segmentColors: List<Long?> = emptyList()
+            colorArray?.takeIf { it !is JsonNull }?.jsonArray?.let { entries ->
+                require(values.isNotEmpty()) { "Colors require data values" }
+                when {
+                    entries.size == values.size -> pointColors = parseColorEntries(entries)
+                    type == "line" && entries.size == values.size - 1 -> segmentColors = parseColorEntries(entries)
+                    else -> error("Colors must match values or line segments")
+                }
+            }
+            (line["segmentColors"] ?: line["segment_colors"] ?: line["lineColors"])?.takeIf { it !is JsonNull }?.jsonArray?.let { entries ->
+                require(type == "line" && values.size >= 2 && entries.size == values.size - 1) {
+                    "Segment colors must match adjacent line points"
+                }
+                segmentColors = parseColorEntries(entries)
+            }
+            AnswerSeries(
+                line.text("name", (i + 1).toString()), expr, xExpr, values, xs, color,
+                pointColors, segmentColors,
+            )
         }
         require(lines.isNotEmpty())
         // Moving averages and other overlays often start later than the primary series.
