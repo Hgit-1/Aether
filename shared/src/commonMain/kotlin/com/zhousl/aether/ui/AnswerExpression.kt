@@ -98,11 +98,14 @@ internal class AnswerExpression(source: String, names: List<String>, allowX: Boo
             }
             if (token == "pi") return { _, _, _ -> PI }
             if (token == "x" && allowX) return { _, x, _ -> x }
-            if (token == "t" && allowT) {
-                usedTime = true
-                return { _, _, t -> t }
-            }
             val index = names.indexOf(token)
+            if (token == "t") {
+                if (index >= 0) return { inputs, _, _ -> inputs[index] }
+                if (allowT) {
+                    usedTime = true
+                    return { _, _, t -> t }
+                }
+            }
             require(index >= 0)
             return { inputs, _, _ -> inputs[index] }
         }

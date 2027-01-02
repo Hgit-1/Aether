@@ -20,7 +20,7 @@ Fields (only id and title are required; include at least one content section; lo
 - rating: {label, max<=10, value}; timer: {label, seconds, countdown:true|false}.
 - checklist:[strings] max 24; cards:[{question, choices:[strings], answer, explanation}] (omit choices and answer for flashcards; front/back accepted as aliases).
 - nodes:[{label, detail, x, y}] with 0..100 positions and edges:[[a,b]] for a tappable diagram.
-Math in expr: control ids, pi, + - * / ^ (), sin cos tan sqrt abs exp log (radians), x in plots, t only when animate is true.
+Math in expr: control ids (including t when declared as a control), pi, + - * / ^ (), sin cos tan sqrt abs exp log (radians), x in plots; t is the animation time only when no control with id t is declared and animate is true.
 """
 
 internal const val MaxInteractiveAnswerChars = 65536
@@ -251,7 +251,7 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
     val controls = root.list("controls", 6).map { element ->
         val row = element.jsonObject
         val key = row.text("id").also {
-            require(answerIdentifier.matches(it) && it !in setOf("x", "pi", "t"))
+            require(answerIdentifier.matches(it) && it !in setOf("x", "pi"))
         }
         val options = row.strings("options", 8)
         val requested = row["type"]?.let { row.text("type") } ?: ""

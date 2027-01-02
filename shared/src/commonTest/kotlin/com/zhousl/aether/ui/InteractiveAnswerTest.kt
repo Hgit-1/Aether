@@ -223,6 +223,19 @@ class InteractiveAnswerTest {
         assertTrue(InteractiveAnswerInstructions.contains("colors", ignoreCase = true))
     }
 
+    @Test fun controlNamedTWorksWithoutBeingMistakenForAnimationTime() {
+        val payload = """{"id":"pyramid-bce","title":"四棱锥","controls":[{"id":"t","label":"t = BQ/BC","min":0,"max":1,"step":0.01,"value":0.5}],"metrics":[{"label":"sin","expr":"1/(sqrt(5)*sqrt(2+t^2))"},{"label":"t","expr":"t"}],"plot":{"type":"line","x":[0,1],"animate":false,"series":[{"name":"sin","expr":"1/(sqrt(5)*sqrt(2+x^2))","color":"#2f6fed"},{"name":"target","expr":"2*sqrt(5)/15","color":"red"},{"name":"point","values":[0.298142],"xs":[0.5],"color":"green"}]}}"""
+        val spec = assertNotNull(parseAnswerSpec(payload))
+        val state = AnswerState(spec)
+        val input = doubleArrayOf(0.5)
+        assertEquals(1.0 / (kotlin.math.sqrt(5.0) * kotlin.math.sqrt(2.25)), spec.metrics[0].expr.eval(input), 1e-9)
+        assertEquals(0.5, spec.metrics[1].expr.eval(input), 1e-9)
+        assertEquals(2.0 * kotlin.math.sqrt(5.0) / 15.0, spec.plot!!.series[1].expr!!.eval(input, 0.3), 1e-9)
+        assertTrue(!spec.plot!!.usesTime)
+        state.set(0, 0.5)
+        assertEquals(0.5, state.inputs[0], 1e-9)
+    }
+
     @Test fun lineSeriesSupportArbitrarySegmentColors() {
         val payload = """{"id":"stock","title":"红绿线段","plot":{"type":"line","x":[0,3],"series":[{"name":"price","values":[1,3,2,4],"segmentColors":["green","red","green"]},{"name":"fallback","values":[1,2,3,4],"colors":["red","green","#0000ff"]}]}}"""
         val spec = assertNotNull(parseAnswerSpec(payload))
