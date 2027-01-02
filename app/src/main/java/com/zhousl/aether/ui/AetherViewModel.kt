@@ -182,6 +182,24 @@ class AetherViewModel(
     internal val diagnosticLogger = runtime.diagnosticLogger
     internal val settingsRepository = runtime.settingsRepository
     private val projectHeaderDrafts = ProjectHeaderDrafts()
+    // Composer drafts survive switching chats; keys are session ids or edit:<session>:<message>.
+    private val composerDraftTextCache = mutableMapOf<String, String>()
+    private val composerDraftAttachmentsCache = mutableMapOf<String, List<ChatAttachment>>()
+    private fun composerDraftKey(state: AetherUiState): String =
+        state.editingSessionId?.let { "edit:$it:${state.editingMessageId.orEmpty()}" } ?: state.currentSessionId
+    private fun cacheComposerDraft(state: AetherUiState) {
+        val key = composerDraftKey(state)
+        if (state.draftInput.isEmpty()) composerDraftTextCache.remove(key)
+        else composerDraftTextCache[key] = state.draftInput
+        if (state.draftAttachments.isEmpty()) composerDraftAttachmentsCache.remove(key)
+        else composerDraftAttachmentsCache[key] = state.draftAttachments
+    }
+    private fun clearComposerDraftCache(vararg keys: String) {
+        keys.forEach { key ->
+            composerDraftTextCache.remove(key)
+            composerDraftAttachmentsCache.remove(key)
+        }
+    }
     private val projectChatOpenMutex = Mutex()
     private val appRestoreMutex = Mutex()
     private val modKernel = runtime.modKernel
@@ -1308,6 +1326,8 @@ class AetherViewModel(
 
     fun updateDraftInput(value: String) {
         _uiState.update { current ->
+            val key = composerDraftKey(current)
+            if (value.isEmpty()) composerDraftTextCache.remove(key) else composerDraftTextCache[key] = value
             current.copy(
                 draftInput = value,
                 showStarterPromptHint = if (
@@ -1639,7 +1659,7 @@ class AetherViewModel(
         fun addText() {
             _uiState.update { state ->
                 if (!composerCameraTargetMatches(target, currentComposerCameraTarget(state))) state
-                else state.copy(draftInput = joinWebAnnotationDraft(state.draftInput, text))
+                else state.copy(draftInput = joinWebAnnotationDraft(state.draftInput, text)).also(::cacheComposerDraft)
             }
         }
         if (screenshots.isEmpty()) addText()
@@ -1800,6 +1820,7 @@ class AetherViewModel(
     private fun startNewChatNow(
         selectedSkillIds: List<String>,
     ) {
+        cacheComposerDraft(_uiState.value)
         _uiState.update {
             val inheritedModelKey = currentConversationModelKey(it)
             val enabledSkillIds = it.installedSkills
@@ -1809,8 +1830,8 @@ class AetherViewModel(
             it.copy(
                 currentScreen = AppScreen.Chat,
                 currentSessionId = DraftSessionId,
-                draftInput = "",
-                draftAttachments = emptyList(),
+                draftInput = composerDraftTextCache[DraftSessionId].orEmpty(),
+                draftAttachments = composerDraftAttachmentsCache[DraftSessionId].orEmpty(),
                 draftSelectedModelKey = inheritedModelKey,
                 draftSelectedSkillIds = selectedSkillIds.filter(enabledSkillIds::contains),
                 draftSelectedMcpServerIds = emptyList(),
@@ -1823,6 +1844,7 @@ class AetherViewModel(
                 showStarterPromptHint = false,
             )
         }
+        cacheComposerDraft(_uiState.value)
         persistCurrentSessionId(DraftSessionId)
         captureAnalyticsEvent(event = "conversation started")
     }
@@ -1962,13 +1984,14 @@ class AetherViewModel(
     fun selectSession(sessionId: String) {
         selectSessionJob?.cancel()
         val restoreDraft = projectHeaderDrafts.claim(sessionId)
+        cacheComposerDraft(_uiState.value)
         _uiState.update { current ->
             val selected = current.copy(
                 currentScreen = AppScreen.Chat,
                 sessions = current.sessions.withMessagesOnlyForSession(sessionId),
                 currentSessionId = sessionId,
-                draftInput = "",
-                draftAttachments = emptyList(),
+                draftInput = composerDraftTextCache[sessionId].orEmpty(),
+                draftAttachments = composerDraftAttachmentsCache[sessionId].orEmpty(),
                 draftSelectedModelKey = "",
                 draftSelectedSkillIds = emptyList(),
                 draftSelectedMcpServerIds = emptyList(),
@@ -1982,6 +2005,7 @@ class AetherViewModel(
             )
             restoreDraft?.invoke(selected) ?: selected
         }
+        cacheComposerDraft(_uiState.value)
         selectSessionJob = viewModelScope.launch {
             val loadedSession = if (sessionId == DraftSessionId) {
                 null
@@ -2061,6 +2085,7 @@ class AetherViewModel(
             )
         }
         if (didUpdate) {
+            clearComposerDraftCache(sessionId)
             viewModelScope.launch {
                 chatStateStore.flush()
                 val sharedWorkspaceFilePaths = withContext(Dispatchers.IO) {
@@ -2245,6 +2270,7 @@ class AetherViewModel(
             it.id == messageId && it.author == MessageAuthor.User
         } ?: return
 
+        cacheComposerDraft(_uiState.value)
         _uiState.update {
             it.copy(
                 currentScreen = AppScreen.Chat,
@@ -2268,10 +2294,13 @@ class AetherViewModel(
     }
 
     fun cancelMessageEdit() {
+        val editingState = _uiState.value
+        clearComposerDraftCache(composerDraftKey(editingState))
         _uiState.update {
+            val sessionId = it.editingSessionId ?: it.currentSessionId
             it.copy(
-                draftInput = "",
-                draftAttachments = emptyList(),
+                draftInput = composerDraftTextCache[sessionId].orEmpty(),
+                draftAttachments = composerDraftAttachmentsCache[sessionId].orEmpty(),
                 draftSelectedModelKey = if (it.currentSessionId == DraftSessionId) {
                     it.draftSelectedModelKey.ifBlank {
                         resolveDefaultChatModelKey(it.settings, it.providerConfigs)
@@ -2289,6 +2318,7 @@ class AetherViewModel(
                 showStarterPromptHint = false,
             )
         }
+        cacheComposerDraft(_uiState.value)
     }
 
     fun deleteMessage(
@@ -4428,7 +4458,9 @@ class AetherViewModel(
                 submitCurrentMessageNow(runningFollowUpMode, resume.copy(text = transformedText))
             } else {
                 if (transformedText != _uiState.value.draftInput) {
-                    _uiState.update { current -> current.copy(draftInput = transformedText) }
+                    _uiState.update { current ->
+                        current.copy(draftInput = transformedText).also(::cacheComposerDraft)
+                    }
                 }
                 submitCurrentMessageNow(runningFollowUpMode)
             }
@@ -4451,6 +4483,7 @@ class AetherViewModel(
             return
         }
 
+        val sourceDraftKey = composerDraftKey(snapshot)
         val targetSessionId = snapshot.editingSessionId ?: when {
             snapshot.currentSessionId != DraftSessionId -> snapshot.currentSessionId
             !snapshot.draftWorkspaceId.isNullOrBlank() -> snapshot.draftWorkspaceId.orEmpty()
@@ -4489,6 +4522,7 @@ class AetherViewModel(
                     submissionType = runningFollowUpMode.name.lowercase(),
                 )
             }
+            clearComposerDraftCache(sourceDraftKey, targetSessionId)
             _uiState.update { current ->
                 current.copy(
                     currentScreen = AppScreen.Chat,
@@ -4649,6 +4683,7 @@ class AetherViewModel(
                 showStarterPromptHint = false,
             )
         }
+        clearComposerDraftCache(sourceDraftKey, targetSessionId)
 
         val turnRequest = request ?: return
         sessionForPersistence?.let { session ->

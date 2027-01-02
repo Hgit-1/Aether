@@ -1115,6 +1115,8 @@ fun IosComposeApp(
         }
         val sessionStates = remember { mutableMapOf<String, SharedSessionUiState>() }
         var currentSession by remember { mutableStateOf(initialSession) }
+        // Draft chat has no persisted session row, so retain its composer text while switching.
+        var draftComposerInput by remember { mutableStateOf("") }
         var sessionId by rememberSaveable { mutableStateOf(initialSession.id) }
         val messages = currentSession.messages
         val queuedTurns = currentSession.queuedTurns
@@ -1991,6 +1993,7 @@ fun IosComposeApp(
             }
             val value = rawValue.trim()
             if (value.isEmpty() && attachments.isEmpty()) return
+            val wasDraftComposer = target.isDraft || target.id == SharedDraftSessionId
             // A queued turn already consumed its own input. It must not consume a newer edit.
             val usesComposer = submissionType != "scheduled" && submissionType != "queue"
             if (usesComposer && value.equals(SharedCompactCommand, ignoreCase = true)) {
@@ -2060,7 +2063,10 @@ fun IosComposeApp(
                     target.messages += it
                 }
             }
-            if (usesComposer) target.input = ""
+            if (usesComposer) {
+                target.input = ""
+                if (wasDraftComposer) draftComposerInput = ""
+            }
             if (config == null || !config.isSharedProviderSetupValid()) {
                 val completedAt = platformCurrentTimeMillis()
                 target.messages += SharedChatMessage(
@@ -2681,7 +2687,9 @@ fun IosComposeApp(
 
         fun createNewSession(useDefaultSkills: Boolean = true): SharedSessionUiState {
             IosAnalytics.capture("conversation started")
-            currentSession.clearComposerDraft()
+            if (currentSession.id == SharedDraftSessionId) {
+                draftComposerInput = currentSession.input
+            }
             val inheritedModelKey = resolveSharedConversationModelKey(
                 selectedModelKey = currentSession.selectedModelKey,
                 defaultChatModelKey = sharedAppSettings.defaultChatModelKey,
@@ -2699,7 +2707,7 @@ fun IosComposeApp(
                 },
                 activeMcpServerIds = emptyList(),
                 selectedModelKey = inheritedModelKey,
-            )
+            ).also { it.input = draftComposerInput }
             currentSession = state
             sessionId = state.id
             appScope.launch {
@@ -2709,8 +2717,12 @@ fun IosComposeApp(
         }
 
         fun showSession(state: SharedSessionUiState) {
-            currentSession.clearComposerDraft()
-            state.clearComposerDraft()
+            if (currentSession.id == SharedDraftSessionId) {
+                draftComposerInput = currentSession.input
+            }
+            if (state.id == SharedDraftSessionId && state.input.isEmpty()) {
+                state.input = draftComposerInput
+            }
             currentSession = state
             sessionId = state.id
             state.hasUnviewedCompletion = false
@@ -4126,10 +4138,12 @@ fun IosComposeApp(
                     onCancelEdit = {
                         currentSession.editingMessageId = ""
                         currentSession.input = ""
+                        if (currentSession.id == SharedDraftSessionId) draftComposerInput = ""
                     },
                     onInputChanged = {
                         if (it != currentSession.input) showStarterPromptHint = false
                         currentSession.input = it
+                        if (currentSession.id == SharedDraftSessionId) draftComposerInput = it
                         scheduleExtensionDraftRefresh()
                     },
                     onSend = { attachments ->
@@ -6065,8 +6079,10 @@ private fun SharedChatScreen(
     }
     val reduceMotion = LocalReduceMotion.current
     val browserDisplayState by chromeManager.displayState.collectAsState()
-    val visibleMessages = messages.filter {
-        it.displayKind != SharedMessageDisplayKind.HiddenContext
+    val visibleMessages by remember(messages) {
+        derivedStateOf {
+            messages.filter { it.displayKind != SharedMessageDisplayKind.HiddenContext }
+        }
     }
     if (!useTabletLayout) {
         LaunchedEffect(drawerState) {

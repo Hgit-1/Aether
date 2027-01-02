@@ -97,6 +97,7 @@ internal fun SharedMarkdownContent(
     onOpenLink: (String) -> Unit,
     modifier: Modifier = Modifier,
     fadeSpan: SharedMarkdownFadeSpan? = null,
+    deferMathRendering: Boolean = false,
 ) {
     var imagePreview by remember { mutableStateOf<SharedMarkdownImagePreview?>(null) }
     val segments = remember(content) { parseSharedMarkdownPositionedSegments(content) }
@@ -112,6 +113,7 @@ internal fun SharedMarkdownContent(
                     modifier = Modifier.fillMaxWidth(),
                     sourceOffset = positionedSegment.sourceOffset,
                     fadeSpan = fadeSpan,
+                    deferMathRendering = deferMathRendering,
                 )
                 is SharedMarkdownSegment.Image -> SharedMarkdownImageBlock(
                     image = segment.image,

@@ -110,6 +110,7 @@ private fun prepareAndroidMarkdown(source: String) =
     PreparedAndroidMarkdown(parseMarkdown(source), shouldRenderMarkdownMathInWebView(source))
 
 private val LocalAllowMarkdownMathWebView = staticCompositionLocalOf { true }
+private val LocalDeferMarkdownMathWebView = staticCompositionLocalOf { false }
 private const val MaxMathMessageChars = 40_000
 private const val MaxMathBlockChars = 6_000
 
@@ -231,10 +232,11 @@ fun MarkdownContent(
     onLinkClick: (String) -> Unit = {},
     fadeSpan: MarkdownFadeSpan? = null,
     offlinePreview: Boolean = false,
+    deferMathWebView: Boolean = false,
     offlineImage: (@Composable (String, String, Int?) -> Unit)? = null,
 ) {
     StreamingRevealContent(source = markdown, isStreaming = false) { visibleMarkdown ->
-        MarkdownContentBody(visibleMarkdown, modifier, color, workspaceDirectory, allowRootImageRead, onLinkClick, fadeSpan, offlinePreview, offlineImage)
+        MarkdownContentBody(visibleMarkdown, modifier, color, workspaceDirectory, allowRootImageRead, onLinkClick, fadeSpan, offlinePreview, offlineImage, deferMathWebView)
     }
 }
 
@@ -249,6 +251,7 @@ internal fun MarkdownContentBody(
     fadeSpan: MarkdownFadeSpan?,
     offlinePreview: Boolean,
     offlineImage: (@Composable (String, String, Int?) -> Unit)?,
+    deferMathWebView: Boolean = false,
 ) {
     val normalizedMarkdown = remember(markdown) { markdown.replace("\r\n", "\n") }
     val prepared = if (offlinePreview) {
@@ -282,7 +285,10 @@ internal fun MarkdownContentBody(
     val blocks = prepared.blocks
     val allowMath = prepared.allowMath
 
-    CompositionLocalProvider(LocalAllowMarkdownMathWebView provides allowMath) {
+    CompositionLocalProvider(
+        LocalAllowMarkdownMathWebView provides allowMath,
+        LocalDeferMarkdownMathWebView provides deferMathWebView,
+    ) {
         SelectionContainer {
             Column(
                 modifier = modifier,
@@ -880,6 +886,7 @@ internal fun MarkdownHtmlBlock(
                 setBackgroundColor(backgroundColor.toArgb())
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                settings.cacheMode = android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK
                 settings.loadsImagesAutomatically = true
                 settings.allowFileAccess = true
                 settings.allowContentAccess = true
@@ -1263,7 +1270,8 @@ internal fun MarkdownRichTextBlock(
     modifier: Modifier = Modifier,
 ) {
     val allowMath = LocalAllowMarkdownMathWebView.current
-    val shouldUseMathHtml = allowMath && remember(text.text) {
+    val deferMath = LocalDeferMarkdownMathWebView.current
+    val shouldUseMathHtml = allowMath && !deferMath && remember(text.text) {
         text.text.length <= MaxMathBlockChars && containsRenderableMarkdownMath(text.text)
     }
     if (shouldUseMathHtml) {

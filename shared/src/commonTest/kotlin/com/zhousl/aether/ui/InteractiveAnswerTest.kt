@@ -206,6 +206,23 @@ class InteractiveAnswerTest {
         assertNull(parseAnswerSpec("""{"id":"x","title":"x","cards":[{"back":"b"}]}"""))
     }
 
+    @Test fun chartSeriesAndPointColorsAcceptNamesAndHex() {
+        assertEquals(0xFFD64545L, parseAnswerColor("red"))
+        assertEquals(0xFF16A34AL, parseAnswerColor("绿色"))
+        assertEquals(0xFFFF0000L, parseAnswerColor("#f00"))
+        assertEquals(0xFF00FF00L, parseAnswerColor("#00FF00"))
+        assertEquals(0xFF102030L, parseAnswerColor("rgb(16,32,48)"))
+        assertNull(parseAnswerColor("not-a-color"))
+        val payload = """{"id":"colors","title":"红绿线","plot":{"type":"line","x":[0,2],"series":[{"name":"red","values":[1,2,3],"color":"red","xs":[0,1,2]},{"name":"points","values":[2,3,4],"colors":["green","#ff0000",null],"xs":[0,1,2]}]}}"""
+        val spec = assertNotNull(parseAnswerSpec(payload))
+        val plot = assertNotNull(spec.plot)
+        assertEquals(0xFFD64545L, plot.series[0].color)
+        assertEquals(listOf<Long?>(0xFF16A34AL, 0xFFFF0000L, null), plot.series[1].pointColors)
+        assertNull(parseAnswerSpec(payload.replace("\"green\",\"#ff0000\",null", "\"green\"")))
+        assertTrue(InteractiveAnswerInstructions.contains("proactively", ignoreCase = true))
+        assertTrue(InteractiveAnswerInstructions.contains("colors", ignoreCase = true))
+    }
+
     @Test fun variableLengthOverlaySeriesRenderWithoutLosingData() {
         val payload = """{"id":"nvda-longterm","title":"NVDA 十年走势","controls":[{"id":"invest","label":"投入","type":"slider","min":1000,"max":100000,"step":1000,"value":10000,"unit":"$"}],"metrics":[{"label":"年化","expr":"((134.85/2.67)^(1/10)-1)*100","unit":"%"},{"label":"期末价值","expr":"invest*134.85/2.67","unit":"USD"}],"plot":{"type":"line","x":[2017,2027],"xLabel":"年份","animate":true,"series":[{"name":"NVDA 月末收盘","xs":[2017.0,2017.083,2017.167,2017.25],"values":[2.73,2.54,2.72,2.61]},{"name":"12月均线","xs":[2017.0,2017.083,2017.167,2017.25],"values":[1.59,1.73,1.89,2.03]},{"name":"24月均线","xs":[2017.917,2018.0,2018.083],"values":[2.61,2.84,3.06]},{"name":"60月均线","xs":[2020.917,2021.0],"values":[5.1,5.3]}]},"facts":[{"label":"历史最高","value":"$243.37"}],"table":{"columns":["年份","年末收盘","年度涨跌"],"rows":[["2017",4.84,"+81.3%"]]},"timeline":[{"time":"2017–2021","title":"$2.67 → $29.41","detail":"上涨"}],"tabs":[{"label":"怎么读","text":"彩线为月末收盘价。"}],"sections":[{"title":"风险提示","text":"不构成投资建议。"}]}"""
         val spec = assertNotNull(parseAnswerSpec(payload))

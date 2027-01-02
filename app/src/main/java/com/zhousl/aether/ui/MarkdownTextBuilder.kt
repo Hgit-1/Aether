@@ -336,6 +336,7 @@ internal fun StringBuilder.appendInlineHtml(
 internal fun containsRenderableMarkdownMath(
     text: String,
 ): Boolean {
+    if (text.indexOf('$') < 0 && text.indexOf("\\(") < 0 && text.indexOf("\\[") < 0) return false
     var index = 0
     while (index < text.length) {
         if (text.startsWith("`", index)) {
@@ -357,6 +358,8 @@ internal fun parseMarkdownMathAt(
     startIndex: Int,
 ): MarkdownMathMatch? {
     if (startIndex !in text.indices) return null
+    val first = text[startIndex]
+    if (first != '$' && first != '\\') return null
     val openingDelimiter = when {
         text.startsWith("$$", startIndex) -> "$$"
         text.startsWith("\\[", startIndex) -> "\\["

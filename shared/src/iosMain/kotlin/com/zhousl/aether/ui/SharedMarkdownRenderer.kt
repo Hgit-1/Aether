@@ -123,6 +123,7 @@ private val sharedMarkdownHorizontalRulePattern =
     Regex("^(?:(?:\\*\\s*){3,}|(?:-\\s*){3,}|(?:_\\s*){3,})$")
 private val sharedMarkdownTableSeparatorPattern = Regex("^:?-{3,}:?$")
 private val sharedMarkdownAutoLinkPattern = Regex("""^(https?://\S+|www\.\S+)""")
+private val LocalSharedDeferMathWebView = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 @Composable
 internal fun SharedMarkdownTextContent(
@@ -131,11 +132,13 @@ internal fun SharedMarkdownTextContent(
     modifier: Modifier = Modifier,
     sourceOffset: Int = 0,
     fadeSpan: SharedMarkdownFadeSpan? = null,
+    deferMathRendering: Boolean = false,
 ) {
     val normalizedMarkdown = remember(markdown) { markdown.replace("\r\n", "\n") }
     val blocks = remember(normalizedMarkdown, sourceOffset) {
         parseSharedMarkdownTextBlocks(normalizedMarkdown, sourceOffset)
     }
+    androidx.compose.runtime.CompositionLocalProvider(LocalSharedDeferMathWebView provides deferMathRendering) {
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -236,6 +239,7 @@ internal fun SharedMarkdownTextContent(
                 SharedMarkdownTextBlock.Rule -> HorizontalDivider(color = AetherOutlineSoft)
             }
         }
+    }
     }
 }
 
@@ -424,7 +428,7 @@ private fun SharedMarkdownRichTextBlock(
     fadeSpan: SharedMarkdownFadeSpan?,
     modifier: Modifier = Modifier,
 ) {
-    if (remember(text.text) { containsSharedRenderableMarkdownMath(text.text) }) {
+    if (!LocalSharedDeferMathWebView.current && remember(text.text) { containsSharedRenderableMarkdownMath(text.text) }) {
         SharedMarkdownMathTextBlock(
             text = text.text,
             variant = variant,
@@ -920,6 +924,7 @@ private fun parseSharedAutoLink(text: String, startIndex: Int): SharedMarkdownAu
 }
 
 internal fun containsSharedRenderableMarkdownMath(text: String): Boolean {
+    if (text.indexOf('$') < 0 && text.indexOf("\\(") < 0 && text.indexOf("\\[") < 0) return false
     var index = 0
     while (index < text.length) {
         if (text[index] == '`') {
@@ -937,6 +942,8 @@ internal fun containsSharedRenderableMarkdownMath(text: String): Boolean {
 
 private fun parseSharedMarkdownMathAt(text: String, startIndex: Int): SharedMarkdownMathMatch? {
     if (startIndex !in text.indices) return null
+    val first = text[startIndex]
+    if (first != '$' && first != '\\') return null
     val opening = when {
         text.startsWith("$$", startIndex) -> "$$"
         text.startsWith("\\[", startIndex) -> "\\["
@@ -1077,7 +1084,7 @@ internal fun buildSharedMarkdownTextHtml(
             .aether-text a{color:${sharedMarkdownCssColor(linkColor)};text-decoration:none;}
             .aether-text strong{font-weight:600;}.aether-text em{font-style:italic;}
             .aether-text code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:.92em;background:${sharedMarkdownCssColor(codeColor)};border-radius:8px;padding:.08em .34em;}
-            .aether-text .katex{white-space:normal;}.aether-text .katex-display{margin:.45em 0;overflow-x:auto;overflow-y:hidden;padding-bottom:2px;}
+            .aether-text .katex{font-size:1.05em;white-space:normal;}.aether-text .katex-display{margin:.45em 0;overflow-x:auto;overflow-y:hidden;padding-bottom:2px;}
             .aether-text .katex-display>.katex{white-space:nowrap;}
           </style>
           <script defer src="$SharedKatexScriptUrl"></script>

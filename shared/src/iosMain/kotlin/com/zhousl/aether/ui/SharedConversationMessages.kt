@@ -1559,6 +1559,7 @@ private fun SharedStreamingMarkdownContent(
             runtime = runtime,
             onOpenLink = onOpenLink,
             modifier = Modifier.fillMaxWidth(),
+            deferMathRendering = isStreaming,
         )
     }
 }

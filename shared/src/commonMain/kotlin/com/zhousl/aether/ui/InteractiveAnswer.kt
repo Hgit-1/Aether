@@ -5,7 +5,7 @@ import kotlin.math.*
 
 /** Shared by chat providers. This is a data format, not a script or an extension action. */
 const val InteractiveAnswerInstructions = """
-Aether renders interactive answers inline. For interactive requests (including @Visualize) or when adjustable inputs help, include one fenced `aether-ui` block containing a single strict JSON object, plus normal prose. Close the fence before further text. No scripts, tool calls, or URLs inside. Prefer plain text when no interaction helps. Never invent data or claim access to user state.
+Aether renders interactive answers inline. Be proactively visual: for math, physics, data analysis, comparisons, algorithms, timelines, learning concepts, or any question where a chart, diagram, interactive parameter, or simulation makes the answer clearer, include a fenced `aether-ui` block by default—even if the user did not explicitly ask for a chart. Keep prose concise and tell the user what to try. For simple facts or casual conversation, prefer plain text. Include one strict JSON object, close the fence before further text, and do not put scripts, tool calls, or URLs inside. Never invent data or claim access to user state.
 Example:
 ```aether-ui
 {"id":"cost","title":"Plan comparison","controls":[{"id":"n","label":"People","min":1,"max":150,"step":1,"value":50},{"id":"m","label":"Months","type":"number","min":1,"max":36,"value":12}],"metrics":[{"label":"A","expr":"30*n*m"},{"label":"B","expr":"6000+20*n*m"},{"label":"Break-even people","expr":"6000/(10*m)"}],"plot":{"type":"line","x":[1,150],"xLabel":"People","animate":true,"series":[{"name":"A","expr":"30*x*m"},{"name":"B","expr":"6000+20*x*m"}]},"sections":[{"title":"Method","text":"Compare total cost."}]}
@@ -13,7 +13,7 @@ Example:
 Fields (only id and title are required; include at least one content section; localize labels):
 - controls, max 6: type "slider" (default) or "number" (exact entry) with min/max/step/value/unit; or type "choice" with options:[strings] and integer value. Ids match [A-Za-z][A-Za-z0-9_]*.
 - metrics, max 6: {label, expr, unit}.
-- plot: {type: line|scatter|bar|pie, x:[min,max], xLabel, animate, time:[from,to], labels, series}. Series: {name, expr} (formula in x) or {name, values:[...], xs:[...]}; max 4 series, 120 points; pie takes one series of non-negative values. With animate:true, formulas may use t (default time [0,1]) for continuous motion; xExpr gives horizontal position.
+- plot: {type: line|scatter|bar|pie, x:[min,max], xLabel, animate, time:[from,to], labels, series}. Series: {name, expr} (formula in x) or {name, values:[...], xs:[...]}; max 4 series, 120 points; pie takes one series of non-negative values. Series may set `color` (red, green, blue, orange, purple, gray, black or hex #RRGGBB/#RGB) and data series may set `colors` per point for the same length as values (e.g. color red/green each line or each point). With animate:true, formulas may use t (default time [0,1]) for continuous motion; xExpr gives horizontal position.
 - table: {columns:[...], rows:[[...]]}, max 8 columns and 40 rows; strings, numbers, or booleans; tapping a header sorts.
 - tabs:[{label, text}] max 6; sections:[{title, text}] collapsible, max 8; carousel:[{title, body}] max 8.
 - steps:[{title, detail}] checkable, max 12; timeline:[{time, title, detail}] max 12; facts:[{label, value}] max 12.
@@ -49,12 +49,62 @@ internal fun answerNumber(value: Double): String {
     return (round(value * 10000) / 10000).toString().removeSuffix(".0")
 }
 
+private val namedAnswerColors: Map<String, Long> = mapOf(
+    "red" to 0xFFD64545, "红" to 0xFFD64545, "红色" to 0xFFD64545,
+    "green" to 0xFF16A34A, "绿" to 0xFF16A34A, "绿色" to 0xFF16A34A,
+    "blue" to 0xFF2563EB, "蓝" to 0xFF2563EB, "蓝色" to 0xFF2563EB,
+    "orange" to 0xFFD97706, "橙" to 0xFFD97706, "橙色" to 0xFFD97706,
+    "purple" to 0xFF7C3AED, "紫" to 0xFF7C3AED, "紫色" to 0xFF7C3AED,
+    "teal" to 0xFF0D9488, "cyan" to 0xFF0891B2, "青" to 0xFF0891B2,
+    "gray" to 0xFF667085, "grey" to 0xFF667085, "灰" to 0xFF667085, "灰色" to 0xFF667085,
+    "black" to 0xFF111827, "黑" to 0xFF111827, "黑色" to 0xFF111827,
+    "white" to 0xFFFFFFFF, "白" to 0xFFFFFFFF, "白色" to 0xFFFFFFFF,
+    "yellow" to 0xFFD4A000, "黄" to 0xFFD4A000, "黄色" to 0xFFD4A000,
+    "pink" to 0xFFDB2777, "粉" to 0xFFDB2777, "粉色" to 0xFFDB2777,
+    "brown" to 0xFF92400E, "棕" to 0xFF92400E, "棕色" to 0xFF92400E,
+    "gold" to 0xFFD4A000, "lime" to 0xFF65A30D, "navy" to 0xFF1E3A8A,
+    "transparent" to 0x00000000,
+)
+
+/** Parse named or CSS-like colors into ARGB; invalid values fall back to the theme palette. */
+internal fun parseAnswerColor(raw: String?): Long? {
+    val value = raw?.trim()?.lowercase().orEmpty()
+    if (value.isEmpty()) return null
+    namedAnswerColors[value]?.let { return it }
+    if (value.startsWith("#")) {
+        val hex = value.substring(1)
+        return when (hex.length) {
+            3 -> {
+                val r = hex[0].digitToIntOrNull(16) ?: return null
+                val g = hex[1].digitToIntOrNull(16) ?: return null
+                val b = hex[2].digitToIntOrNull(16) ?: return null
+                0xFF000000L or ((r * 17).toLong() shl 16) or ((g * 17).toLong() shl 8) or (b * 17).toLong()
+            }
+            6 -> hex.toLongOrNull(16)?.let { 0xFF000000L or it }
+            8 -> hex.toLongOrNull(16)
+            else -> null
+        }
+    }
+    if (value.startsWith("rgb(") || value.startsWith("rgba(")) {
+        val inside = value.substringAfter('(').substringBefore(')')
+        val parts = inside.split(',').map { it.trim() }
+        if (parts.size != 3 && parts.size != 4) return null
+        val channels = parts.take(3).map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return null }
+        val alpha = if (parts.size == 4) {
+            (parts[3].toDoubleOrNull()?.coerceIn(0.0, 1.0)?.times(255)?.toLong()) ?: return null
+        } else 255L
+        return (alpha shl 24) or (channels[0].toLong() shl 16) or (channels[1].toLong() shl 8) or channels[2].toLong()
+    }
+    return null
+}
+
 internal data class AnswerMetric(val label: String, val expr: AnswerExpression, val unit: String)
 internal data class AnswerNode(val label: String, val detail: String, val x: Float, val y: Float)
 internal data class AnswerCard(val question: String, val choices: List<String>, val answer: Int?, val explanation: String)
 internal data class AnswerSeries(
     val name: String, val expr: AnswerExpression?, val xExpr: AnswerExpression?,
     val values: List<Double>, val xs: List<Double>,
+    val color: Long? = null, val pointColors: List<Long?> = emptyList(),
 )
 internal data class AnswerPoint(val x: Double, val y: Double)
 internal data class AnswerPlot(
@@ -255,7 +305,17 @@ private fun decodeAnswer(root: JsonObject): AnswerSpec {
             require(xs.isEmpty() || (xs.size == values.size && type in setOf("line", "scatter")))
             if (type == "bar" || type == "pie") require(values.isNotEmpty())
             if (type == "pie") require(values.all { it >= 0 } && values.sum() > 0)
-            AnswerSeries(line.text("name", (i + 1).toString()), expr, xExpr, values, xs)
+            val color = (line["color"] ?: line["lineColor"] ?: line["stroke"])?.takeIf { it !is JsonNull }?.let { raw ->
+                parseAnswerColor(raw.jsonPrimitive.contentOrNull ?: raw.toString())
+            }
+            val colorArray = line["colors"] ?: line["pointColors"] ?: line["point_colors"]
+            val pointColors = colorArray?.takeIf { it !is JsonNull }?.jsonArray?.let { entries ->
+                require(values.isNotEmpty() && entries.size == values.size) { "Point colors must match values" }
+                entries.map { entry ->
+                    if (entry is JsonNull) null else parseAnswerColor(entry.jsonPrimitive.contentOrNull ?: entry.toString())
+                }
+            }.orEmpty()
+            AnswerSeries(line.text("name", (i + 1).toString()), expr, xExpr, values, xs, color, pointColors)
         }
         require(lines.isNotEmpty())
         // Moving averages and other overlays often start later than the primary series.

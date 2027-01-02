@@ -865,6 +865,7 @@ fun StreamingMarkdownContent(
             workspaceDirectory = workspaceDirectory,
             allowRootImageRead = allowRootImageRead,
             onLinkClick = onLinkClick,
+            deferMathWebView = true,
         )
     }
 }

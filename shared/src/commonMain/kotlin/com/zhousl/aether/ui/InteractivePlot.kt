@@ -12,16 +12,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.zhousl.aether.platform.LocalReduceMotion
 import com.zhousl.aether.platform.SharedApplicationLifecycle
@@ -47,6 +50,8 @@ internal class AnswerGeometry(val lines: List<List<AnswerPoint>>, val type: Stri
         else -> ((p.x - left) / (right - left)).toFloat()
     }
     fun y(value: Double) = if (high == low) .5f else ((high - value) / (high - low)).toFloat()
+    fun pointAt(lineIndex: Int, index: Int): AnswerPoint? =
+        lines.getOrNull(lineIndex)?.let { it.getOrNull(index) ?: it.lastOrNull() }
     fun nearest(x: Float, y: Float, hidden: Set<Int>, last: Int): Int {
         if (type == "pie") {
             var angle = (atan2(y - .5f, x - .5f) / (2 * PI) + 1.25) % 1.0
@@ -73,139 +78,274 @@ internal class AnswerGeometry(val lines: List<List<AnswerPoint>>, val type: Stri
 }
 
 @Composable
-private fun traceColors() = listOf(AetherPrimary, Color(0xFF129B88), Color(0xFFE78A37), Color(0xFF5084E7))
-
-@Composable
 internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolean, active: Boolean) {
+    val palette = rememberVisualizationPalette()
     val inputs = state.inputs
     val progress = state.frame / 120.0
-    val g = remember(plot, inputs, if (plot.usesTime) state.frame else 0) {
+    val geometry = remember(plot, inputs, if (plot.usesTime) state.frame else 0) {
         AnswerGeometry(plot.sample(inputs, progress), plot.type)
     }
-    if (!g.hasPoints) {
-        Text(stringResource(Res.string.visual_undefined), color = AetherOnSurfaceVariant)
+    if (!geometry.hasPoints) {
+        Text(stringResource(Res.string.visual_undefined), color = palette.muted,
+            style = MaterialTheme.typography.bodySmall)
         return
     }
     val pie = plot.type == "pie"
-    val palette = traceColors()
-    val ink = AetherOnSurface
-    val meta = AetherOnSurfaceVariant
-    val grid = ink.copy(alpha = .10f)
     val hidden = state.hidden
     val selected = state.selected
-    val maxIndex = g.maxIndex
+    val maxIndex = geometry.maxIndex
     val last = if (plot.animate && !plot.usesTime && !pie) maxIndex * state.frame / 120 else maxIndex
-    fun name(i: Int) = plot.labels.getOrNull(i) ?: (i + 1).toString()
-    fun color(i: Int) = if (!pie || i < palette.size) palette[i] else Color.hsl((i * 137.5f) % 360f, .57f, .52f)
     val current = if (selected in 0..last) selected else last
+    // Keep pointer input stable while the reveal animation advances every frame.
+    val currentLast by rememberUpdatedState(last)
+    val currentHidden by rememberUpdatedState(hidden)
+    val seriesColors = remember(plot, palette) {
+        plot.series.mapIndexed { index, series ->
+            series.color?.let { Color(it) } ?: palette.seriesColor(index)
+        }
+    }
+    fun baseColor(index: Int): Color = seriesColors.getOrElse(index) { palette.seriesColor(index) }
+    fun pointColor(seriesIndex: Int, pointIndex: Int): Color =
+        plot.series.getOrNull(seriesIndex)?.pointColors?.getOrNull(pointIndex)?.let { Color(it) }
+            ?: baseColor(seriesIndex)
+    fun pointName(index: Int) = plot.labels.getOrNull(index) ?: (index + 1).toString()
+
     val description = buildString {
         append(plot.xLabel)
-        g.lines.forEachIndexed { i, series ->
-            if (i !in hidden) {
+        geometry.lines.forEachIndexed { index, series ->
+            if (index !in hidden) {
                 val point = series.getOrNull(current) ?: series.lastOrNull() ?: return@forEachIndexed
-                append("  ${if (pie) name(current) else plot.series[i].name}: ${answerNumber(point.y)}")
+                append("  ${if (pie) pointName(current) else plot.series[index].name}: ${answerNumber(point.y)}")
             }
         }
     }
-    if (!pie) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(answerNumber(g.high), style = MaterialTheme.typography.labelSmall, color = meta)
-        Text(plot.xLabel, style = MaterialTheme.typography.labelSmall, color = meta)
-    }
-    val graphModifier = if (pie) Modifier.fillMaxWidth().height(if (large) 290.dp else 186.dp)
-        else Modifier.fillMaxWidth().height(if (large) 300.dp else 164.dp)
-    Canvas(graphModifier.semantics { contentDescription = description }
-        .pointerInput(g, hidden, last) {
-            detectTapGestures { tap ->
-                val i = g.nearest(tap.x / size.width, tap.y / size.height, hidden, last)
-                state.selected = if (state.selected == i) -1 else i
-                state.playing = false
-            }
-        }) {
-        val inset = 6.dp.toPx()
-        val w = (size.width - inset * 2).coerceAtLeast(1f)
-        val h = (size.height - inset * 2).coerceAtLeast(1f)
+
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(palette.plotBackground)
+            .border(1.dp, palette.plotBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         if (pie) {
-            var start = -90f
-            val diameter = min(w, h)
-            val topLeft = center - Offset(diameter / 2, diameter / 2)
-            g.lines.first().forEachIndexed { i, p ->
-                val sweep = (p.y / g.pieTotal * 360).toFloat()
-                drawArc(color(i).copy(alpha = if (selected < 0 || selected == i) 1f else .3f), start, sweep,
-                    true, topLeft, Size(diameter, diameter))
-                start += sweep
-            }
-            return@Canvas
-        }
-        repeat(5) { i ->
-            val y = inset + h * i / 4
-            drawLine(grid, Offset(inset, y), Offset(inset + w, y), 1.dp.toPx())
-        }
-        if (g.low <= 0 && g.high >= 0) {
-            val zero = inset + g.y(0.0) * h
-            drawLine(ink.copy(alpha = .32f), Offset(inset, zero), Offset(inset + w, zero), 1.dp.toPx())
-        }
-        val lines = g.lines.size
-        g.lines.forEachIndexed { i, series ->
-            if (i in hidden) return@forEachIndexed
-            val path = Path()
-            var connected = false
-            val thickness = w / series.size * .78f / lines
-            val seriesLast = minOf(last, series.lastIndex)
-            for (j in 0..seriesLast) {
-                val point = series[j]
-                if (!point.drawable()) { connected = false; continue }
-                val x = inset + g.x(point) * w
-                val y = inset + g.y(point.y) * h
-                when (plot.type) {
-                    "bar" -> {
-                        val origin = inset + g.y(0.0) * h
-                        drawRect(color(i).copy(alpha = if (selected < 0 || selected == j) .90f else .4f),
-                            Offset(x + (i - lines / 2f) * thickness, min(origin, y)), Size(thickness, abs(y - origin)))
-                    }
-                    "scatter" -> drawCircle(color(i), 3.dp.toPx(), Offset(x, y))
-                    else -> {
-                        if (connected) path.lineTo(x, y) else path.moveTo(x, y)
-                        connected = true
-                        if (series.size <= 16) drawCircle(color(i), 2.6.dp.toPx(), Offset(x, y))
+            val pieHeight = if (large) 286.dp else 190.dp
+            Box(Modifier.fillMaxWidth().height(pieHeight), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize().semantics { contentDescription = description }
+                    .pointerInput(geometry) {
+                        detectTapGestures { tap ->
+                            val index = geometry.nearest(
+                                tap.x / size.width, tap.y / size.height, currentHidden, currentLast,
+                            )
+                            state.selected = if (state.selected == index) -1 else index
+                            state.playing = false
+                        }
+                    }) {
+                    val inset = 4.dp.toPx()
+                    val diameter = min(size.width, size.height) - inset * 2
+                    val topLeft = center - Offset(diameter / 2, diameter / 2)
+                    var start = -90f
+                    geometry.lines.first().forEachIndexed { index, point ->
+                        val sweep = (point.y / geometry.pieTotal * 360).toFloat()
+                        val tint = pointColor(0, index)
+                        drawArc(
+                            tint.copy(alpha = if (selected < 0 || selected == index) 1f else .28f),
+                            start, sweep, true, topLeft, Size(diameter, diameter),
+                        )
+                        start += sweep
                     }
                 }
-                if (j == selected || (plot.animate && j == seriesLast && plot.type != "bar")) {
-                    drawCircle(color(i).copy(alpha = .20f), 7.dp.toPx(), Offset(x, y))
-                    drawCircle(color(i), 4.dp.toPx(), Offset(x, y))
+            }
+            PlotLegend(
+                palette = palette,
+                labels = geometry.lines.first().mapIndexed { index, point ->
+                    val name = pointName(index)
+                    val pointValue = "$name · ${answerNumber(point.y)} (${answerNumber(point.y / geometry.pieTotal * 100)}%)"
+                    pointValue to pointColor(0, index)
+                },
+                isSelected = { index -> selected < 0 || selected == index },
+                onClick = { index -> state.selected = if (state.selected == index) -1 else index },
+            )
+        } else {
+            Row(Modifier.fillMaxWidth().height(if (large) 300.dp else 176.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    Modifier.width(46.dp).fillMaxHeight().padding(end = 6.dp, top = 3.dp, bottom = 3.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text(answerNumber(geometry.high), style = MaterialTheme.typography.labelSmall, color = palette.muted, maxLines = 1)
+                    Text(answerNumber((geometry.high + geometry.low) / 2), style = MaterialTheme.typography.labelSmall, color = palette.muted, maxLines = 1)
+                    Text(answerNumber(geometry.low), style = MaterialTheme.typography.labelSmall, color = palette.muted, maxLines = 1)
+                }
+                Canvas(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = description }
+                    .pointerInput(geometry) {
+                        detectTapGestures { tap ->
+                            val index = geometry.nearest(
+                                tap.x / size.width, tap.y / size.height, currentHidden, currentLast,
+                            )
+                            state.selected = if (state.selected == index) -1 else index
+                            state.playing = false
+                        }
+                    }) {
+                    val inset = 2.dp.toPx()
+                    val width = (size.width - inset * 2).coerceAtLeast(1f)
+                    val height = (size.height - inset * 2).coerceAtLeast(1f)
+                    // Horizontal guides and a slightly stronger zero line give the chart structure.
+                    repeat(4) { index ->
+                        val y = inset + height * index / 3f
+                        drawLine(palette.grid, Offset(inset, y), Offset(inset + width, y), 1.dp.toPx())
+                    }
+                    if (geometry.low <= 0 && geometry.high >= 0) {
+                        val zero = inset + geometry.y(0.0) * height
+                        drawLine(palette.axis, Offset(inset, zero), Offset(inset + width, zero), 1.1.dp.toPx())
+                    }
+                    val seriesCount = geometry.lines.size
+                    geometry.lines.forEachIndexed { seriesIndex, series ->
+                        if (seriesIndex in hidden) return@forEachIndexed
+                        val base = baseColor(seriesIndex)
+                        val seriesLast = minOf(last, series.lastIndex)
+                        if (seriesLast < 0) return@forEachIndexed
+                        val hasPointColors = plot.series.getOrNull(seriesIndex)?.pointColors?.isNotEmpty() == true
+                        if (plot.type == "bar") {
+                            val barWidth = width / series.size * .78f / seriesCount
+                            val origin = inset + geometry.y(0.0) * height
+                            for (i in 0..seriesLast) {
+                                val point = series[i]
+                                if (!point.drawable()) continue
+                                val x = inset + geometry.x(point) * width + (seriesIndex - seriesCount / 2f) * barWidth
+                                val y = inset + geometry.y(point.y) * height
+                                drawRoundRect(
+                                    color = pointColor(seriesIndex, i).copy(alpha = if (selected < 0 || selected == i) .92f else .38f),
+                                    topLeft = Offset(x, min(origin, y)),
+                                    size = Size(barWidth, abs(y - origin)),
+                                    cornerRadius = CornerRadius(min(barWidth / 2, 3.dp.toPx())),
+                                )
+                            }
+                        } else if (plot.type == "scatter") {
+                            for (i in 0..seriesLast) {
+                                val point = series[i]
+                                if (!point.drawable()) continue
+                                val center = Offset(inset + geometry.x(point) * width, inset + geometry.y(point.y) * height)
+                                drawCircle(pointColor(seriesIndex, i), 3.4.dp.toPx(), center)
+                            }
+                        } else {
+                            val path = Path()
+                            var connected = false
+                            for (i in 0..seriesLast) {
+                                val point = series[i]
+                                if (!point.drawable()) { connected = false; continue }
+                                val offset = Offset(inset + geometry.x(point) * width, inset + geometry.y(point.y) * height)
+                                if (connected) path.lineTo(offset.x, offset.y) else path.moveTo(offset.x, offset.y)
+                                connected = true
+                            }
+                            drawPath(
+                                path = path,
+                                color = base,
+                                style = Stroke(
+                                    width = 2.2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                ),
+                            )
+                            if (hasPointColors || series.size <= 24 || plot.animate) {
+                                val radius = if (hasPointColors) 2.8.dp.toPx() else 1.7.dp.toPx()
+                                for (i in 0..seriesLast) {
+                                    val point = series[i]
+                                    if (!point.drawable()) continue
+                                    drawCircle(
+                                        pointColor(seriesIndex, i),
+                                        radius,
+                                        Offset(inset + geometry.x(point) * width, inset + geometry.y(point.y) * height),
+                                    )
+                                }
+                            }
+                        }
+                        val focus = if (selected in 0..seriesLast) selected else if (plot.animate) seriesLast else -1
+                        if (focus in 0..seriesLast && plot.type != "bar") {
+                            val point = series[focus]
+                            if (point.drawable()) {
+                                val center = Offset(inset + geometry.x(point) * width, inset + geometry.y(point.y) * height)
+                                val tint = pointColor(seriesIndex, focus)
+                                drawCircle(tint.copy(alpha = .18f), 7.dp.toPx(), center)
+                                drawCircle(tint, 3.8.dp.toPx(), center)
+                            }
+                        }
+                    }
                 }
             }
-            if (plot.type == "line") drawPath(path, color(i), style = Stroke(2.dp.toPx()))
-        }
-    }
-    if (!pie) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(answerNumber(g.low), style = MaterialTheme.typography.labelSmall, color = meta)
-        val x = g.lines.firstOrNull()?.let { it.getOrNull(current) ?: it.lastOrNull() }?.x ?: 0.0
-        Text(plot.labels.getOrNull(current) ?: "x = ${answerNumber(x)}", style = MaterialTheme.typography.labelMedium, color = ink)
-    }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val count = if (pie) g.lines.first().size else g.lines.size
-        repeat(count) { i ->
-            val point = if (pie) g.lines.first()[i] else g.lines[i].getOrNull(current) ?: g.lines[i].last()
-            val text = if (pie) "${name(i)} · ${answerNumber(point.y)} (${answerNumber(point.y / g.pieTotal * 100)}%)"
-                else "${plot.series[i].name} · ${answerNumber(point.y)}"
-            val selectedSeries = if (pie) selected == i else i !in hidden
-            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(AetherSurfaceHigh)
-                .clickable(role = Role.Button) {
-                    if (pie) state.selected = if (selected == i) -1 else i
-                    else if (i in hidden) state.hidden = hidden - i
-                    else if (hidden.size < count - 1) state.hidden = hidden + i
-                }.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).background(if (!selectedSeries) grid else color(i), CircleShape))
-                Spacer(Modifier.width(6.dp))
-                Text(text, color = if (!selectedSeries) meta else ink, style = MaterialTheme.typography.labelMedium)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 46.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val xPoint = geometry.lines.firstOrNull()?.let { it.getOrNull(current) ?: it.lastOrNull() }
+                Text(
+                    plot.labels.getOrNull(current) ?: "x = ${answerNumber(xPoint?.x ?: 0.0)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.ink,
+                    maxLines = 1,
+                )
+                if (plot.xLabel.isNotBlank()) {
+                    Text(plot.xLabel, style = MaterialTheme.typography.labelSmall, color = palette.muted, maxLines = 1)
+                }
             }
+            PlotLegend(
+                palette = palette,
+                labels = geometry.lines.mapIndexed { seriesIndex, _ ->
+                    val point = geometry.pointAt(seriesIndex, current)
+                    val label = "${plot.series[seriesIndex].name} · ${answerNumber(point?.y ?: Double.NaN)}"
+                    label to baseColor(seriesIndex)
+                },
+                isSelected = { index -> index !in hidden },
+                onClick = { index ->
+                    state.hidden = when {
+                        index in hidden -> hidden - index
+                        hidden.size < geometry.lines.size - 1 -> hidden + index
+                        else -> hidden
+                    }
+                },
+            )
         }
+        if (plot.animate && !pie && active) AnswerPlayback(state, palette)
     }
-    if (plot.animate && !pie && active) AnswerPlayback(state)
 }
 
 @Composable
-private fun AnswerPlayback(state: AnswerState) {
+private fun PlotLegend(
+    palette: VisualizationPalette,
+    labels: List<Pair<String, Color>>,
+    isSelected: (Int) -> Boolean,
+    onClick: (Int) -> Unit,
+) {
+    if (labels.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        labels.forEachIndexed { index, (text, tint) ->
+            val selected = isSelected(index)
+            Row(
+                Modifier.clip(RoundedCornerShape(9.dp))
+                    .background(if (selected) palette.legendSurface else palette.plotBackground)
+                    .border(1.dp, if (selected) palette.plotBorder else palette.plotBackground, RoundedCornerShape(9.dp))
+                    .clickable(role = Role.Button) { onClick(index) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(if (selected) tint else palette.axis))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text,
+                    color = if (selected) palette.ink else palette.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnswerPlayback(state: AnswerState, palette: VisualizationPalette) {
     val background by SharedApplicationLifecycle.backgrounded.collectAsState()
     val focused = LocalWindowInfo.current.isWindowFocused
     val reduce = LocalReduceMotion.current
@@ -231,38 +371,54 @@ private fun AnswerPlayback(state: AnswerState) {
             if (state.frame == 120) state.frame = 0
             state.playing = !state.playing
         }) {
-            Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                stringResource(if (state.playing) Res.string.visual_pause else Res.string.visual_play))
+            Icon(
+                if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                stringResource(if (state.playing) Res.string.visual_pause else Res.string.visual_play),
+                tint = palette.accent,
+            )
         }
-        Slider(state.frame / 120f, { state.playing = false; state.selected = -1; state.frame = (it * 120).roundToInt() }, Modifier.weight(1f))
+        Slider(
+            state.frame / 120f,
+            { state.playing = false; state.selected = -1; state.frame = (it * 120).roundToInt() },
+            modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+        )
         IconButton(onClick = {
             state.playing = false; state.selected = -1; state.frame = (state.frame + 1) % 121
-        }) { Icon(Icons.Rounded.SkipNext, stringResource(Res.string.visual_step)) }
+        }) { Icon(Icons.Rounded.SkipNext, stringResource(Res.string.visual_step), tint = palette.accent) }
     }
 }
 
 @Composable
 internal fun AnswerDiagram(state: AnswerState, large: Boolean) {
     val nodes = state.spec.nodes
-    val ink = AetherOnSurfaceVariant
-    val accent = AetherPrimary
-    BoxWithConstraints(Modifier.fillMaxWidth().height(if (large) 330.dp else 200.dp)
-        .clip(RoundedCornerShape(14.dp)).background(AetherSurfaceHigh)) {
+    val palette = rememberVisualizationPalette()
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(if (large) 330.dp else 200.dp)
+            .clip(RoundedCornerShape(14.dp)).background(palette.legendSurface)
+            .border(1.dp, palette.plotBorder, RoundedCornerShape(14.dp)),
+    ) {
         val diameter = 36.dp
         val width = (maxWidth - diameter).coerceAtLeast(0.dp)
         val height = maxHeight - diameter
         Canvas(Modifier.fillMaxSize()) {
             fun position(n: AnswerNode) = Offset(diameter.toPx() / 2 + n.x * width.toPx(), diameter.toPx() / 2 + n.y * height.toPx())
             state.spec.edges.forEach { (a, b) ->
-                drawLine(if (a == state.node || b == state.node) accent else ink.copy(alpha = .3f),
-                    position(nodes[a]), position(nodes[b]), 2.dp.toPx())
+                drawLine(
+                    if (a == state.node || b == state.node) palette.accent else palette.axis,
+                    position(nodes[a]), position(nodes[b]), 2.dp.toPx(),
+                )
             }
         }
         nodes.forEachIndexed { index, node ->
-            Box(Modifier.absoluteOffset(width * node.x, height * node.y).size(diameter).clip(CircleShape)
-                .background(if (index == state.node) accent else AetherSurface)
-                .semantics { contentDescription = node.label }.clickable { state.node = index }, contentAlignment = Alignment.Center) {
-                Text((index + 1).toString(), color = if (index == state.node) AetherOnPrimary else AetherOnSurface)
+            Box(
+                Modifier.absoluteOffset(width * node.x, height * node.y).size(diameter).clip(CircleShape)
+                    .background(if (index == state.node) palette.accent else palette.plotBackground)
+                    .semantics { contentDescription = node.label }
+                    .clickable { state.node = index },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text((index + 1).toString(), color = if (index == state.node) Color.White else palette.ink)
             }
         }
     }
@@ -271,5 +427,5 @@ internal fun AnswerDiagram(state: AnswerState, large: Boolean) {
             FilterChip(selected = state.node == i, onClick = { state.node = i }, label = { Text("${i + 1} · ${node.label}") })
         }
     }
-    Text(nodes[state.node].detail, color = AetherOnSurface, style = MaterialTheme.typography.bodyMedium)
+    Text(nodes[state.node].detail, color = palette.ink, style = MaterialTheme.typography.bodyMedium)
 }
