@@ -111,10 +111,12 @@ private fun prepareAndroidMarkdown(source: String) =
 
 private val LocalAllowMarkdownMathWebView = staticCompositionLocalOf { true }
 private val LocalDeferMarkdownMathWebView = staticCompositionLocalOf { false }
-private const val MaxMathMessageChars = 40_000
-private const val MaxMathBlockChars = 6_000
+private const val MaxMathMessageChars = 160_000
+private const val MaxMathMarkers = 256
+private const val MaxMathBlockChars = 8_000
 
-// Count possible openings conservatively. Dense input stays readable without dozens of WebViews.
+// Long worked solutions legitimately contain dozens of display formulas. Keep a generous safety
+// budget so they still receive KaTeX rendering instead of falling back to raw LaTeX text.
 internal fun shouldRenderMarkdownMathInWebView(markdown: String): Boolean {
     if (markdown.length > MaxMathMessageChars) return false
     var markers = 0
@@ -122,7 +124,7 @@ internal fun shouldRenderMarkdownMathInWebView(markdown: String): Boolean {
         val ch = markdown[index]
         val next = markdown.getOrNull(index + 1)
         if (ch == '$' || (ch == '\\' && (next == '(' || next == '['))) {
-            if (++markers > 32) return false
+            if (++markers > MaxMathMarkers) return false
         }
     }
     return true
