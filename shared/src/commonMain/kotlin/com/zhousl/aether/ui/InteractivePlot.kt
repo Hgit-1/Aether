@@ -81,8 +81,11 @@ internal class AnswerGeometry(val lines: List<List<AnswerPoint>>, val type: Stri
 internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolean, active: Boolean) {
     val palette = rememberVisualizationPalette()
     val inputs = state.inputs
-    val progress = state.frame / 120.0
-    val geometry = remember(plot, inputs, if (plot.usesTime) state.frame else 0) {
+    // Data-series reveal animates entirely in the draw phase; reading frame here would recompose
+    // the whole plot card on every frame.
+    val usesTime = plot.usesTime
+    val progress = if (usesTime) state.frame / 120.0 else 1.0
+    val geometry = remember(plot, inputs, if (usesTime) state.frame else 0) {
         AnswerGeometry(plot.sample(inputs, progress), plot.type)
     }
     if (!geometry.hasPoints) {
@@ -94,11 +97,9 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
     val hidden = state.hidden
     val selected = state.selected
     val maxIndex = geometry.maxIndex
-    val last = if (plot.animate && !plot.usesTime && !pie) maxIndex * state.frame / 120 else maxIndex
+    // Selection/final values are enough for the composed legend; the animated cut-off lives in draw.
+    val last = maxIndex
     val current = if (selected in 0..last) selected else last
-    // Keep pointer input stable while the reveal animation advances every frame.
-    val currentLast by rememberUpdatedState(last)
-    val currentHidden by rememberUpdatedState(hidden)
     val seriesColors = remember(plot, palette) {
         plot.series.mapIndexed { index, series ->
             series.color?.let { Color(it) } ?: palette.seriesColor(index)
@@ -134,7 +135,7 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
                     .pointerInput(geometry) {
                         detectTapGestures { tap ->
                             val index = geometry.nearest(
-                                tap.x / size.width, tap.y / size.height, currentHidden, currentLast,
+                                tap.x / size.width, tap.y / size.height, state.hidden, geometry.maxIndex,
                             )
                             state.selected = if (state.selected == index) -1 else index
                             state.playing = false
@@ -179,13 +180,19 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
                 Canvas(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = description }
                     .pointerInput(geometry) {
                         detectTapGestures { tap ->
+                            val activeLast = if (plot.animate && !usesTime && !pie) {
+                                geometry.maxIndex * state.frame / 120
+                            } else geometry.maxIndex
                             val index = geometry.nearest(
-                                tap.x / size.width, tap.y / size.height, currentHidden, currentLast,
+                                tap.x / size.width, tap.y / size.height, state.hidden, activeLast,
                             )
                             state.selected = if (state.selected == index) -1 else index
                             state.playing = false
                         }
                     }) {
+                    val drawLast = if (plot.animate && !usesTime && !pie) {
+                        maxIndex * state.frame / 120
+                    } else maxIndex
                     val inset = 2.dp.toPx()
                     val width = (size.width - inset * 2).coerceAtLeast(1f)
                     val height = (size.height - inset * 2).coerceAtLeast(1f)
@@ -202,7 +209,7 @@ internal fun InteractivePlot(state: AnswerState, plot: AnswerPlot, large: Boolea
                     geometry.lines.forEachIndexed { seriesIndex, series ->
                         if (seriesIndex in hidden) return@forEachIndexed
                         val base = baseColor(seriesIndex)
-                        val seriesLast = minOf(last, series.lastIndex)
+                        val seriesLast = minOf(drawLast, series.lastIndex)
                         if (seriesLast < 0) return@forEachIndexed
                         val hasPointColors = plot.series.getOrNull(seriesIndex)?.pointColors?.isNotEmpty() == true
                         if (plot.type == "bar") {
